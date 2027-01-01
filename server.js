@@ -145,10 +145,10 @@ function sessionInfo(s) {
 }
 
 /* USER 会话（provider: local / github / microsoft） */
-function userSession(user) {
+function userSession(user, provider) {
   return {
     r: 'user', id: user._id, n: user.nickname || '星友', av: user.avatar || '',
-    u: user.username || '', p: user.provider || 'local',
+    u: user.username || '', p: provider || user.provider || 'local',
     exp: Date.now() + SESSION_TTL_MS
   };
 }
@@ -382,7 +382,7 @@ function statsOf(db) {
 function ensureSuperAdmin(db) {
   let rec = db.admins.find(a => a && a.super === true);
   if (!rec) {
-    rec = { _id: newId(), username: ADMIN_USERNAME, super: true, createdAt: nowIso(), oauthId: '', oauthLogin: '', oauthNickname: '', oauthAvatar: '' };
+    rec = { _id: newId(), username: ADMIN_USERNAME, super: true, createdAt: nowIso(), oauthId: '', oauthLogin: '', oauthNickname: '', oauthAvatar: '', msId: '', msEmail: '', msNickname: '' };
     db.admins.push(rec);
   } else if (rec.username !== ADMIN_USERNAME) {
     rec.username = ADMIN_USERNAME;
@@ -543,6 +543,9 @@ function registerAdmin(db, body) {
     oauthLogin: '',
     oauthNickname: '',
     oauthAvatar: '',
+    msId: '',
+    msEmail: '',
+    msNickname: '',
     createdAt: nowIso(),
     createdBy: inv.createdBy || ''
   };
@@ -561,9 +564,26 @@ function adminProfile(rec) {
     oauthLogin: rec.oauthLogin || '',
     oauthNickname: rec.oauthNickname || '',
     oauthAvatar: rec.oauthAvatar || '',
+    msBound: Boolean(rec.msId),
+    msEmail: rec.msEmail || '',
+    msNickname: rec.msNickname || '',
     createdAt: rec.createdAt || '',
     createdBy: rec.createdBy || ''
   };
+}
+
+/* 给 USER 会话补充第三方绑定信息（bootstrap / me 用） */
+function attachUserBindings(info, db) {
+  if (!info || info.role !== 'user') return info;
+  const u = db.users.find(x => x._id === info.id);
+  if (!u) return info;
+  const primary = String(u.openid || '');
+  info.bindings = {
+    github: primary.indexOf('gh:') === 0 || Boolean(u.links && u.links.github && u.links.github.openid),
+    microsoft: primary.indexOf('ms:') === 0 || Boolean(u.links && u.links.microsoft && u.links.microsoft.openid)
+  };
+  info.primary = primary.indexOf('gh:') === 0 ? 'github' : (primary.indexOf('ms:') === 0 ? 'microsoft' : 'local');
+  return info;
 }
 
 /* ------------------------------------------------------------------ */
@@ -710,8 +730,49 @@ async function handleMicrosoftCallback(req, res, url) {
   try {
     const token = await microsoftExchangeCode(code);
     const info = await microsoftUserInfo(token);
+    const intent = state.i || 'user';
+    if (intent === 'admin') {
+      const db = await readDb();
+      const rec = db.admins.find(a => a.msId && a.msId === info.openid);
+      if (!rec) return redirect(res, back + 'not_bound');
+      const session = { r: 'admin', id: rec._id, u: rec.username, n: rec.msNickname || info.nickname, av: '', exp: Date.now() + SESSION_TTL_MS };
+      return redirect(res, '/?ms=admin#/admin', { 'Set-Cookie': sessionCookieHeader(session) });
+    }
+    if (intent === 'bind') {
+      if (!state.aid) return redirect(res, back + 'session');
+      const cur = await readDb();
+      if (cur.admins.some(a => a.msId === info.openid && a._id !== state.aid)) return redirect(res, back + 'already_bound');
+      await mutator((db) => {
+        const rec = db.admins.find(a => a._id === state.aid);
+        if (!rec) throw httpError(404, '管理员不存在');
+        rec.msId = info.openid;
+        rec.msEmail = info.email || '';
+        rec.msNickname = info.nickname;
+        return rec;
+      });
+      return redirect(res, '/?ms=bound#/admin');
+    }
+    if (intent === 'binduser') {
+      if (!state.uid) return redirect(res, back + 'session');
+      try {
+        await mutator((db) => {
+          const u = db.users.find(x => x._id === state.uid);
+          if (!u) throw httpError(404, '用户不存在');
+          const conflict = db.users.find(x => x._id !== u._id && (x.openid === info.openid || (x.links && x.links.microsoft && x.links.microsoft.openid === info.openid)));
+          if (conflict) throw httpError(409, 'already_bound');
+          if (!u.links) u.links = {};
+          u.links.microsoft = { openid: info.openid, email: info.email || '', nickname: info.nickname, photo: info.photo || '' };
+          return u;
+        });
+      } catch (err) {
+        if (err.statusCode === 409) return redirect(res, back + 'already_bound');
+        throw err;
+      }
+      return redirect(res, '/?ms=bound_user#/home');
+    }
+    /* intent === 'user' */
     const user = await mutator((db) => {
-      let u = db.users.find(x => x.openid === info.openid);
+      let u = db.users.find(x => x.openid === info.openid || (x.links && x.links.microsoft && x.links.microsoft.openid === info.openid));
       if (!u) {
         u = {
           _id: newId(), openid: info.openid, provider: 'microsoft',
@@ -719,18 +780,22 @@ async function handleMicrosoftCallback(req, res, url) {
           avatar: '', photo: info.photo || '', createdAt: nowIso(), lastLoginAt: nowIso()
         };
         db.users.push(u);
-      } else {
+      } else if (u.openid === info.openid) {
         u.provider = 'microsoft';
         u.login = info.login;
         u.email = info.email;
         u.nickname = info.nickname;
         if (info.photo) u.photo = info.photo;
         u.lastLoginAt = nowIso();
+      } else {
+        if (!u.links) u.links = {};
+        u.links.microsoft = { openid: info.openid, email: info.email || '', nickname: info.nickname, photo: info.photo || '' };
+        u.lastLoginAt = nowIso();
       }
-      u.avatar = u.photo ? ('/api/users/' + u._id + '/avatar') : '';
+      if (u.openid === info.openid) u.avatar = u.photo ? ('/api/users/' + u._id + '/avatar') : '';
       return u;
     });
-    const session = userSession(user);
+    const session = userSession(user, 'microsoft');
     return redirect(res, '/?ms=user#/home', { 'Set-Cookie': sessionCookieHeader(session) });
   } catch (err) {
     console.error('[microsoft-oauth] callback error:', err.message);
@@ -970,6 +1035,8 @@ async function handleGithubCallback(req, res, url) {
     }
     if (intent === 'bind') {
       if (!state.aid) return redirect(res, back + 'session');
+      const cur = await readDb();
+      if (cur.admins.some(a => a.oauthId === info.openid && a._id !== state.aid)) return redirect(res, back + 'already_bound');
       await mutator((db) => {
         const rec = db.admins.find(a => a._id === state.aid);
         if (!rec) throw httpError(404, '管理员不存在');
@@ -982,22 +1049,45 @@ async function handleGithubCallback(req, res, url) {
       const session = { r: 'admin', id: state.aid, u: state.u || 'admin', n: info.nickname, av: info.avatar, exp: Date.now() + SESSION_TTL_MS };
       return redirect(res, '/?gh=bound#/admin', { 'Set-Cookie': sessionCookieHeader(session) });
     }
+    if (intent === 'binduser') {
+      if (!state.uid) return redirect(res, back + 'session');
+      try {
+        await mutator((db) => {
+          const u = db.users.find(x => x._id === state.uid);
+          if (!u) throw httpError(404, '用户不存在');
+          const conflict = db.users.find(x => x._id !== u._id && (x.openid === info.openid || (x.links && x.links.github && x.links.github.openid === info.openid)));
+          if (conflict) throw httpError(409, 'already_bound');
+          if (!u.links) u.links = {};
+          u.links.github = { openid: info.openid, login: info.login, nickname: info.nickname, avatar: info.avatar };
+          if (u.openid === info.openid) u.avatar = info.avatar;
+          return u;
+        });
+      } catch (err) {
+        if (err.statusCode === 409) return redirect(res, back + 'already_bound');
+        throw err;
+      }
+      return redirect(res, '/?gh=bound_user#/home');
+    }
     /* intent === 'user' */
     const user = await mutator((db) => {
-      let u = db.users.find(x => x.openid === info.openid);
+      let u = db.users.find(x => x.openid === info.openid || (x.links && x.links.github && x.links.github.openid === info.openid));
       if (!u) {
         u = { _id: newId(), openid: info.openid, provider: 'github', login: info.login, nickname: info.nickname, avatar: info.avatar, createdAt: nowIso(), lastLoginAt: nowIso() };
         db.users.push(u);
-      } else {
+      } else if (u.openid === info.openid) {
         u.provider = 'github';
         u.login = info.login;
         u.nickname = info.nickname;
         u.avatar = info.avatar;
         u.lastLoginAt = nowIso();
+      } else {
+        if (!u.links) u.links = {};
+        u.links.github = { openid: info.openid, login: info.login, nickname: info.nickname, avatar: info.avatar };
+        u.lastLoginAt = nowIso();
       }
       return u;
     });
-    const session = userSession(user);
+    const session = userSession(user, 'github');
     return redirect(res, '/?gh=user#/home', { 'Set-Cookie': sessionCookieHeader(session) });
   } catch (err) {
     console.error('[github-oauth] callback error:', err.message);
@@ -1024,7 +1114,8 @@ async function handleApi(req, res, pathname, url) {
 
     /* ---------------- auth ---------------- */
     if (method === 'GET' && pathname === '/api/auth/me') {
-      return sendJson(res, 200, { auth: sessionInfo(session), githubEnabled: GH_ENABLED, microsoftEnabled: MS_ENABLED });
+      const db = await readDb();
+      return sendJson(res, 200, { auth: attachUserBindings(sessionInfo(session), db), githubEnabled: GH_ENABLED, microsoftEnabled: MS_ENABLED });
     }
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const db = await readDb();
@@ -1032,7 +1123,7 @@ async function handleApi(req, res, pathname, url) {
         reports: db.reports,
         comments: db.comments,
         stats: statsOf(db),
-        auth: sessionInfo(session),
+        auth: attachUserBindings(sessionInfo(session), db),
         githubEnabled: GH_ENABLED,
         microsoftEnabled: MS_ENABLED
       });
@@ -1099,10 +1190,16 @@ async function handleApi(req, res, pathname, url) {
       return sendUserAvatar(res, u);
     }
 
-    /* Microsoft OAuth 入口 */
+    /* Microsoft OAuth 入口（intent: user 登录/注册 / admin 管理员登录 / bind 管理员绑定 / binduser 用户绑定） */
     if (method === 'GET' && pathname === '/api/auth/microsoft/start') {
       if (!MS_ENABLED) return redirect(res, '/?autherr=not_configured#/home');
-      const payload = { i: 'user', exp: Date.now() + 10 * 60 * 1000 };
+      const intentRaw = String(url.searchParams.get('intent') || 'user');
+      const intent = ['user', 'admin', 'bind', 'binduser'].indexOf(intentRaw) >= 0 ? intentRaw : 'user';
+      if (intent === 'bind' && !isAdmin) return redirect(res, '/?autherr=admin_required#/home');
+      if (intent === 'binduser' && !(session && session.r === 'user')) return redirect(res, '/?autherr=login_required#/home');
+      const payload = { i: intent, exp: Date.now() + 10 * 60 * 1000 };
+      if (intent === 'bind') { payload.aid = session.id; payload.u = session.u || ''; }
+      if (intent === 'binduser') { payload.uid = session.id; }
       return redirect(res, microsoftAuthorizeUrl(signToken(payload, 'oauthstate:')));
     }
     if (method === 'GET' && pathname === '/api/auth/microsoft/callback') {
@@ -1112,11 +1209,13 @@ async function handleApi(req, res, pathname, url) {
     /* GitHub OAuth 入口 */
     if (method === 'GET' && pathname === '/api/auth/github/start') {
       const intentRaw = String(url.searchParams.get('intent') || 'user');
-      const intent = ['user', 'admin', 'bind'].indexOf(intentRaw) >= 0 ? intentRaw : 'user';
+      const intent = ['user', 'admin', 'bind', 'binduser'].indexOf(intentRaw) >= 0 ? intentRaw : 'user';
       if (!GH_ENABLED) return redirect(res, '/?autherr=not_configured#/home');
       if (intent === 'bind' && !isAdmin) return redirect(res, '/?autherr=admin_required#/home');
+      if (intent === 'binduser' && !(session && session.r === 'user')) return redirect(res, '/?autherr=login_required#/home');
       const payload = { i: intent, exp: Date.now() + 10 * 60 * 1000 };
       if (intent === 'bind') { payload.aid = session.id; payload.u = session.u || ''; }
+      if (intent === 'binduser') { payload.uid = session.id; }
       return redirect(res, githubAuthorizeUrl(signToken(payload, 'oauthstate:')));
     }
     if (method === 'GET' && pathname === '/api/auth/github/callback') {
@@ -1219,18 +1318,45 @@ async function handleApi(req, res, pathname, url) {
     }
     if (method === 'POST' && pathname === '/api/admin/oauth/unbind') {
       if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      const body = await readBody(req);
+      const provider = body && body.provider === 'microsoft' ? 'microsoft' : 'github';
       await mutator((db) => {
         const rec = db.admins.find(a => a._id === session.id);
         if (!rec) throw httpError(404, '管理员不存在');
-        rec.oauthId = '';
-        rec.oauthLogin = '';
-        rec.oauthNickname = '';
-        rec.oauthAvatar = '';
+        if (provider === 'microsoft') {
+          rec.msId = '';
+          rec.msEmail = '';
+          rec.msNickname = '';
+        } else {
+          rec.oauthId = '';
+          rec.oauthLogin = '';
+          rec.oauthNickname = '';
+          rec.oauthAvatar = '';
+        }
         return rec;
       });
-      const s = { r: 'admin', id: session.id, u: session.u, n: session.u || ADMIN_USERNAME, av: '', exp: Date.now() + SESSION_TTL_MS };
+      const s = { r: 'admin', id: session.id, u: session.u, n: session.u || ADMIN_USERNAME, av: provider === 'github' ? '' : (session.av || ''), exp: Date.now() + SESSION_TTL_MS };
       res.setHeader('Set-Cookie', sessionCookieHeader(s));
       return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+    /* USER 解绑第三方账号 */
+    if (method === 'POST' && pathname === '/api/auth/unbind') {
+      if (!(session && session.r === 'user')) return sendJson(res, 401, { error: '请先登录 USER 账号' });
+      const body = await readBody(req);
+      const provider = body && body.provider === 'microsoft' ? 'microsoft' : 'github';
+      const prefix = provider === 'github' ? 'gh:' : 'ms:';
+      const db0 = await readDb();
+      const u0 = db0.users.find(x => x._id === session.id);
+      if (!u0) return sendJson(res, 404, { error: '用户不存在' });
+      if (String(u0.openid || '').indexOf(prefix) === 0) {
+        return sendJson(res, 400, { error: '该账号以 ' + (provider === 'github' ? 'GitHub' : 'Microsoft') + ' 为主要登录方式，不能解绑' });
+      }
+      await mutator((db) => {
+        const u = db.users.find(x => x._id === session.id);
+        if (u && u.links) delete u.links[provider];
+        return u;
+      });
+      return sendJson(res, 200, { ok: true });
     }
 
     return sendJson(res, 404, { error: '接口不存在' });

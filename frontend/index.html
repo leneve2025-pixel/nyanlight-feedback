@@ -809,6 +809,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
       </div>
       <div style="margin-top:12px">
         <a class="btn btn-outline btn-block btn-sm" id="ghAdminBtn" href="/api/auth/github/start?intent=admin">GitHub 登录（需已绑定管理员）</a>
+        <a class="btn btn-outline btn-block btn-sm" id="msAdminBtn" href="/api/auth/microsoft/start?intent=admin" style="margin-top:8px">Microsoft 登录（需已绑定管理员）</a>
       </div>
     </div>
 
@@ -832,7 +833,8 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
       </div>
       <div class="me-actions">
         <button class="btn btn-primary" id="meAdminBtn" type="button">进入管理后台</button>
-        <button class="btn btn-tonal" id="meBindBtn" type="button">绑定 GitHub</button>
+        <button class="btn btn-tonal" id="meBindGhBtn" type="button">绑定 GitHub</button>
+        <button class="btn btn-tonal" id="meBindMsBtn" type="button">绑定 Microsoft</button>
         <button class="btn btn-danger" id="meLogoutBtn" type="button">退出登录</button>
         <button class="btn btn-outline" id="meCloseBtn" type="button">关闭</button>
       </div>

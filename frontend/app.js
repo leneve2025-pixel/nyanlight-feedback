@@ -186,10 +186,11 @@
   }
   function closeAuth(){ $('authModal').classList.add('hidden'); }
   function syncQqUi(){
-    var cu = $('ghUserBtn'), ca = $('ghAdminBtn'), ms = $('msUserBtn'), box = $('userLocalBox');
+    var cu = $('ghUserBtn'), ca = $('ghAdminBtn'), ms = $('msUserBtn'), ma = $('msAdminBtn'), box = $('userLocalBox');
     if (cu) cu.classList.toggle('hidden', !githubEnabled);
     if (ca) ca.classList.toggle('hidden', !githubEnabled);
     if (ms) ms.classList.toggle('hidden', !microsoftEnabled);
+    if (ma) ma.classList.toggle('hidden', !microsoftEnabled);
     if (box) box.classList.toggle('hidden', githubEnabled || microsoftEnabled);
   }
   function setUserMode(mode){
@@ -223,6 +224,13 @@
       setText($('userMsg'), err.message || '操作失败');
     });
   }
+  function setBindBtn(btn, provider, on, enabled, label){
+    if (!btn) return;
+    btn.classList.toggle('hidden', !enabled);
+    btn.textContent = on ? ('解绑 ' + label) : ('绑定 ' + label);
+    btn.classList.toggle('btn-danger', on);
+    btn.classList.toggle('btn-tonal', !on);
+  }
   function openMe(){
     if (!auth) { openAuth('choose'); return; }
     setText($('meName'), auth.nickname);
@@ -230,9 +238,28 @@
     setText($('meRole'), auth.role === 'admin' ? ('管理员 · @' + (auth.username || 'admin')) : ('USER · ' + providerLabel));
     paintAvatar($('meAvatar'), auth.nickname, auth.avatar);
     $('meAdminBtn').classList.toggle('hidden', auth.role !== 'admin');
+    var isUser = auth.role === 'user';
+    var b = auth.bindings || {};
+    setBindBtn($('meBindGhBtn'), 'github', !!b.github, isUser && githubEnabled, 'GitHub');
+    setBindBtn($('meBindMsBtn'), 'microsoft', !!b.microsoft, isUser && microsoftEnabled, 'Microsoft');
     $('meBindBtn').classList.toggle('hidden', auth.role !== 'admin');
     $('authModal').classList.remove('hidden');
     showPanel('me');
+  }
+  function handleUserBind(provider){
+    if (!auth || auth.role !== 'user') return;
+    var b = auth.bindings || {};
+    if (b[provider]) {
+      confirmDialog('解绑 ' + (provider === 'github' ? 'GitHub' : 'Microsoft'), '解绑后该' + (provider === 'github' ? ' GitHub' : ' Microsoft') + '账号将不能用于登录当前账号。', '解绑', function(){
+        api('/api/auth/unbind', {method:'POST', body:{provider: provider}}).then(function(){
+          toast('已解绑'); loadData().then(function(){ openMe(); });
+        }).catch(function(err){ setText($('meMsg'), '解绑失败：' + err.message); });
+      });
+      return;
+    }
+    var enabled = provider === 'github' ? githubEnabled : microsoftEnabled;
+    if (!enabled) { setText($('meMsg'), (provider === 'github' ? 'GitHub' : 'Microsoft') + ' 登录尚未配置'); return; }
+    location.href = '/api/auth/' + provider + '/start?intent=binduser';
   }
 
   function doLocalLogin(){
@@ -822,7 +849,30 @@
         row.appendChild(bb);
       }
       info.appendChild(row);
-      var tip = h('p','tiny','绑定 GitHub 后可在「管理员登录」窗口用「GitHub 登录（需已绑定管理员）」进入后台。');
+      var rowMs = h('div','admin-tools-row');
+      rowMs.style.marginTop = '10px';
+      if (meRec && meRec.msBound) {
+        rowMs.appendChild(h('span','pill inv-unused','已绑定 Microsoft：' + (meRec.msNickname || meRec.msEmail || '已绑定')));
+        var ubMs = h('button','btn btn-danger btn-sm','解绑 Microsoft'); ubMs.type = 'button';
+        ubMs.addEventListener('click', function(){
+          confirmDialog('解绑 Microsoft', '解绑后该 Microsoft 账号将不能用于登录当前管理员账号。', '解绑', function(){
+            api('/api/admin/oauth/unbind', {method:'POST', body:{provider:'microsoft'}}).then(function(){
+              toast('已解绑 Microsoft'); loadData(); renderAdmins();
+            }).catch(function(err){ toast('解绑失败：' + err.message); });
+          });
+        });
+        rowMs.appendChild(ubMs);
+      } else {
+        rowMs.appendChild(h('span','pill st-已关闭','未绑定 Microsoft'));
+        var bbMs = h('button','btn btn-tonal btn-sm','绑定 Microsoft'); bbMs.type = 'button';
+        bbMs.addEventListener('click', function(){
+          if (!microsoftEnabled) { toast('Microsoft 登录未配置（MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET）'); return; }
+          location.href = '/api/auth/microsoft/start?intent=bind';
+        });
+        rowMs.appendChild(bbMs);
+      }
+      info.appendChild(rowMs);
+      var tip = h('p','tiny','绑定 GitHub / Microsoft 后可在「管理员登录」窗口用对应的「一键登录（需已绑定管理员）」进入后台。');
       tip.style.margin = '10px 0 0';
       info.appendChild(tip);
       pane.appendChild(info);
@@ -836,7 +886,8 @@
         r.appendChild(av);
         var m = h('div','ar-main');
         m.appendChild(h('b','', a.username + (a.super ? ' · 超级管理员' : '')));
-        m.appendChild(h('small','', a.oauthBound ? ('GitHub 已绑定：' + a.oauthNickname) : 'GitHub 未绑定'));
+        var bindLine = (a.oauthBound ? ('GitHub 已绑定：' + a.oauthNickname) : 'GitHub 未绑定') + ' · ' + (a.msBound ? ('Microsoft 已绑定：' + (a.msNickname || a.msEmail || '已绑定')) : 'Microsoft 未绑定');
+        m.appendChild(h('small','', bindLine));
         r.appendChild(m);
         if (auth.id === a.id) r.appendChild(h('span','pill st-已确认','当前'));
         list.appendChild(r);
@@ -1028,6 +1079,8 @@
       if (!githubEnabled) { setText($('meMsg'), 'GitHub 登录未配置（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）'); return; }
       location.href = '/api/auth/github/start?intent=bind';
     });
+    if ($('meBindGhBtn')) $('meBindGhBtn').addEventListener('click', function(){ handleUserBind('github'); });
+    if ($('meBindMsBtn')) $('meBindMsBtn').addEventListener('click', function(){ handleUserBind('microsoft'); });
     $('meLogoutBtn').addEventListener('click', doLogout);
     $('meCloseBtn').addEventListener('click', closeAuth);
     $('authModal').addEventListener('click', function(e){ if (e.target === $('authModal')) closeAuth(); });
@@ -1147,14 +1200,19 @@
       var msgs = {
         not_configured:'服务端尚未配置该登录方式（需要对应的 OAuth 环境变量）',
         state:'授权状态失效，请重试', state_expired:'授权已过期，请重试',
-        nocode:'授权已取消', not_bound:'该 GitHub 账号尚未绑定管理员',
-        exchange:'授权失败，请重试', admin_required:'请先登录管理员后再绑定 GitHub',
+        nocode:'授权已取消', not_bound:'该第三方账号尚未绑定管理员',
+        exchange:'授权失败，请重试', admin_required:'请先登录管理员后再绑定',
+        login_required:'请先登录 USER 账号后再绑定', already_bound:'该第三方账号已绑定到其他账号',
         session:'登录状态失效，请重新登录'
       };
       if (gh === 'user') toast('GitHub 登录成功');
       else if (gh === 'admin') toast('管理员 GitHub 登录成功');
-      else if (gh === 'bound') toast('GitHub 绑定成功');
+      else if (gh === 'bound') toast('已绑定 GitHub');
+      else if (gh === 'bound_user') toast('USER 账号已绑定 GitHub');
       else if (ms === 'user') toast('Microsoft 登录成功');
+      else if (ms === 'admin') toast('管理员 Microsoft 登录成功');
+      else if (ms === 'bound') toast('已绑定 Microsoft');
+      else if (ms === 'bound_user') toast('USER 账号已绑定 Microsoft');
       else if (err) toast('登录失败：' + (msgs[err] || err));
       if (gh || ms || err) {
         try { history.replaceState(null, '', location.pathname + (location.hash || '#/home')); } catch (e) {}
