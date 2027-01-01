@@ -605,8 +605,7 @@ function defaultTargets() {
   return [
     { id: 'xpax', name: SITE_NAME, url: selfUrl },
     { id: 'nyanlight', name: 'Nyanlight 知识星域', url: 'https://nyanlight.qd.je/' },
-    { id: 'myblog', name: 'Myblog', url: 'https://myblog-vbpo.onrender.com/api/health' },
-    { id: 'leoblog', name: 'leoblog', url: 'https://leoblog.onrender.com/api/health' }
+    { id: 'myblog', name: 'Myblog', url: 'https://myblog-vbpo.onrender.com/api/health' }
   ];
 }
 
