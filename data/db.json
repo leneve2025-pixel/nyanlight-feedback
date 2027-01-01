@@ -41,7 +41,15 @@
       "usedAt": null,
       "usedBy": null,
       "revoked": true
+    },
+    {
+      "code": "8KSRX-R6BOW-GITXP-NZ2SH-ULJLH",
+      "createdBy": "admin",
+      "createdAt": "2027-01-01T09:44:50.079Z",
+      "usedAt": null,
+      "usedBy": null,
+      "revoked": false
     }
   ],
-  "updatedAt": "2027-01-01T09:44:46.744Z"
+  "updatedAt": "2027-01-01T09:44:50.079Z"
 }
