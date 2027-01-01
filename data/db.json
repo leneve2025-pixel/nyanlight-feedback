@@ -13,6 +13,15 @@
       "qqAvatar": ""
     }
   ],
-  "invites": [],
-  "updatedAt": "2027-01-01T09:27:00.220Z"
+  "invites": [
+    {
+      "code": "VEJZM-I3L6O-GTHUK-2BIZT-5E64K",
+      "createdBy": "admin",
+      "createdAt": "2027-01-01T09:27:02.394Z",
+      "usedAt": null,
+      "usedBy": null,
+      "revoked": false
+    }
+  ],
+  "updatedAt": "2027-01-01T09:27:02.394Z"
 }
