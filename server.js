@@ -1,14 +1,19 @@
 'use strict';
 
 /**
- * Nyanlight 反馈星域 · Node.js 服务
+ * XPAX 反馈站 · Node.js 服务
+ *
+ * 功能：
+ *   - 反馈 / 漏洞工单：七类分类、自动编号、状态流转、评论、投票、收藏
+ *   - 账号：USER（QQ 一键登录，自动采集昵称与头像）与管理员（账号密码 / 邀请码注册 / 绑定 QQ）分开登录
+ *   - 管理员后台：审核结论 + 官方通知、删除工单、生成一次性邀请码（5×5 不含 A/D/F/0/1）、绑定/解绑 QQ
+ *   - 网站状态：服务端每 60 秒 ping 一次监控目标，/api/status 提供最近记录
  *
  * 存储策略：
  *   - 配置了 GITHUB_TOKEN + GITHUB_REPO 时，数据以 JSON 文件形式存于 GitHub 仓库，
  *     通过 GitHub Contents API 读写（Token 只在服务端使用，绝不下发给前端）。
  *   - 否则回退到本地 data/db.json，便于本地开发和联调。
  *
- * 运行：node server.js
  * 环境变量见 .env.example
  */
 
@@ -37,6 +42,7 @@ const crypto = require('crypto');
   }
 })();
 
+const SITE_NAME = 'XPAX 反馈站';
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'frontend');
 const LOCAL_DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
@@ -46,16 +52,52 @@ const GITHUB_REPO = process.env.GITHUB_REPO || ''; // owner/repo
 const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
 const GITHUB_DATA_PATH = process.env.GITHUB_DATA_PATH || 'data/db.json';
 const USE_GITHUB = Boolean(GITHUB_TOKEN && GITHUB_REPO);
+
+const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'nyanlight-admin-2027';
+const SESSION_SECRET = process.env.SESSION_SECRET || ('xpax-session::' + ADMIN_PASSWORD + '::v1');
+const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;
+const SESSION_COOKIE = 'xpax_sess';
+
+/* QQ 互联 OAuth 配置（未配置时前端回退到本地昵称登录，便于调试） */
+const QQ_APP_ID = process.env.QQ_APP_ID || '';
+const QQ_APP_KEY = process.env.QQ_APP_KEY || '';
+const QQ_REDIRECT_URI = process.env.QQ_REDIRECT_URI ||
+  ((process.env.RENDER_EXTERNAL_URL || ('http://localhost:' + PORT)).replace(/\/$/, '') + '/api/auth/qq/callback');
+const QQ_ENABLED = Boolean(QQ_APP_ID && QQ_APP_KEY);
 
 /* ------------------------------------------------------------------ */
-/* Admin session (password → signed cookie)                            */
+/* Crypto helpers                                                      */
 /* ------------------------------------------------------------------ */
 
-const ADMIN_COOKIE = 'fb_admin';
-function adminToken() {
-  return crypto.createHmac('sha256', ADMIN_PASSWORD).update('nyanlight-feedback-admin-v1').digest('hex');
+function hmac(text, prefix) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update((prefix || '') + text).digest('base64url');
 }
+
+function signToken(obj, prefix) {
+  const data = Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
+  return data + '.' + hmac(data, prefix);
+}
+
+function verifyToken(token, prefix) {
+  if (!token || typeof token !== 'string') return null;
+  const i = token.lastIndexOf('.');
+  if (i <= 0) return null;
+  const data = token.slice(0, i);
+  const sig = token.slice(i + 1);
+  const want = hmac(data, prefix);
+  const a = Buffer.from(sig);
+  const b = Buffer.from(want);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const obj = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (obj && obj.exp && Date.now() > obj.exp) return null;
+    return obj;
+  } catch (e) {
+    return null;
+  }
+}
+
 function parseCookies(req) {
   const out = {};
   String(req.headers.cookie || '').split(';').forEach(part => {
@@ -67,17 +109,67 @@ function parseCookies(req) {
   });
   return out;
 }
-function isAdminAuthed(req) {
-  const token = parseCookies(req)[ADMIN_COOKIE];
-  return Boolean(token) && token === adminToken();
+
+function sessionCookieHeader(session, clear) {
+  if (clear) return SESSION_COOKIE + '=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0';
+  const token = signToken(session, 'sess:');
+  return SESSION_COOKIE + '=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + Math.floor(SESSION_TTL_MS / 1000);
 }
-function adminCookieHeader(clear) {
-  return ADMIN_COOKIE + '=' + (clear ? '' : adminToken()) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (clear ? 0 : 7 * 24 * 3600);
+
+function getSession(req) {
+  const token = parseCookies(req)[SESSION_COOKIE];
+  if (!token) return null;
+  const s = verifyToken(token, 'sess:');
+  if (!s || !s.r || !s.id) return null;
+  return s;
 }
-function passwordMatches(input) {
-  const a = Buffer.from(String(input || ''));
-  const b = Buffer.from(ADMIN_PASSWORD);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+
+function sessionInfo(s) {
+  if (!s) return null;
+  if (s.r === 'admin') {
+    return { role: 'admin', id: s.id, username: s.u || 'admin', nickname: s.n || s.u || '管理员', avatar: s.av || '' };
+  }
+  return { role: 'user', id: s.id, nickname: s.n || '星友', avatar: s.av || '' };
+}
+
+function safeEqual(a, b) {
+  const A = Buffer.from(String(a === undefined || a === null ? '' : a));
+  const B = Buffer.from(String(b === undefined || b === null ? '' : b));
+  return A.length === B.length && crypto.timingSafeEqual(A, B);
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
+  return salt + ':' + hash;
+}
+
+function verifyPassword(password, stored) {
+  const parts = String(stored || '').split(':');
+  if (parts.length !== 2) return false;
+  try {
+    const cur = crypto.scryptSync(String(password), parts[0], 32);
+    const want = Buffer.from(parts[1], 'hex');
+    return cur.length === want.length && crypto.timingSafeEqual(cur, want);
+  } catch (e) {
+    return false;
+  }
+}
+
+/* 邀请码：5×5 共 25 位，每 5 位一组；字符集剔除 A / D / F / 0 / 1 */
+const INVITE_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('')
+  .filter(c => 'ADF01'.indexOf(c) === -1).join('');
+function generateInviteCode() {
+  const bytes = crypto.randomBytes(25);
+  let s = '';
+  for (let i = 0; i < 25; i++) s += INVITE_CHARS[bytes[i] % INVITE_CHARS.length];
+  return s.match(/.{5}/g).join('-');
+}
+function normalizeInvite(input) {
+  return String(input || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+function formatInvite(flat) {
+  return String(flat || '').match(/.{5}/g) ? String(flat).match(/.{5}/g).join('-') : String(flat || '');
 }
 
 const CAT_CODES = ['AVE', 'BVE', 'CVE', 'DVE', 'EVE', 'FVE', 'GVE'];
@@ -96,7 +188,10 @@ const MAX_BODY = 256 * 1024;
 /* ------------------------------------------------------------------ */
 
 function emptyDb() {
-  return { reports: [], comments: [], updatedAt: new Date().toISOString() };
+  return {
+    reports: [], comments: [], users: [], admins: [], invites: [],
+    updatedAt: new Date().toISOString()
+  };
 }
 
 function normalizeDb(db) {
@@ -104,6 +199,9 @@ function normalizeDb(db) {
   return {
     reports: Array.isArray(db.reports) ? db.reports : [],
     comments: Array.isArray(db.comments) ? db.comments : [],
+    users: Array.isArray(db.users) ? db.users : [],
+    admins: Array.isArray(db.admins) ? db.admins : [],
+    invites: Array.isArray(db.invites) ? db.invites : [],
     updatedAt: db.updatedAt || new Date().toISOString()
   };
 }
@@ -133,7 +231,7 @@ async function githubRequest(method, apiPath, body) {
       'Authorization': 'Bearer ' + GITHUB_TOKEN,
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'nyanlight-feedback',
+      'User-Agent': 'xpax-feedback',
       'Content-Type': 'application/json'
     },
     body: body ? JSON.stringify(body) : undefined
@@ -187,7 +285,7 @@ function mutator(applyFn) {
       const { db, sha } = await readGithubDb();
       const result = applyFn(db);
       db.updatedAt = new Date().toISOString();
-      const w = await writeGithubDb(db, sha, 'feedback: update ' + new Date().toISOString());
+      const w = await writeGithubDb(db, sha, 'xpax: update ' + new Date().toISOString());
       if (w.ok) return result;
       if (w.status === 409 || w.status === 422) continue; // sha 冲突 → 重读重试
       throw new Error(`GitHub 写入失败 (${w.status}): ${(w.data && w.data.message) || ''}`);
@@ -196,8 +294,12 @@ function mutator(applyFn) {
   });
 }
 
+async function readDb() {
+  return USE_GITHUB ? (await readGithubDb()).db : readLocalDb();
+}
+
 /* ------------------------------------------------------------------ */
-/* Domain logic                                                         */
+/* Domain logic                                                        */
 /* ------------------------------------------------------------------ */
 
 function newId() {
@@ -205,6 +307,12 @@ function newId() {
 }
 
 function nowIso() { return new Date().toISOString(); }
+
+function httpError(status, message) {
+  const err = new Error(message);
+  err.statusCode = status;
+  return err;
+}
 
 function todayPrefix(code) {
   const d = new Date();
@@ -249,21 +357,29 @@ function statsOf(db) {
   return { total: reports.length, fixed, votes };
 }
 
-function createReport(db, body) {
-  const title = str(body['标题'], 80);
-  const reporter = str(body['报告人'], 30);
-  const desc = str(body['详细描述'], 2000);
-  if (!title || !reporter || !desc) {
-    const err = new Error('标题、报告人和详细描述为必填项');
-    err.statusCode = 400;
-    throw err;
+function ensureSuperAdmin(db) {
+  let rec = db.admins.find(a => a && a.super === true);
+  if (!rec) {
+    rec = { _id: newId(), username: ADMIN_USERNAME, super: true, createdAt: nowIso(), qqOpenid: '', qqNickname: '', qqAvatar: '' };
+    db.admins.push(rec);
+  } else if (rec.username !== ADMIN_USERNAME) {
+    rec.username = ADMIN_USERNAME;
   }
+  return rec;
+}
+
+function createReport(db, body, session) {
+  const title = str(body['标题'], 80);
+  const desc = str(body['详细描述'], 2000);
+  if (!title || !desc) throw httpError(400, '标题和详细描述为必填项');
   const catRaw = str(body['分类'], 40);
   const code = (catRaw.match(/^[A-G]VE/) || ['AVE'])[0].slice(0, 3);
   const category = CAT_CODES.indexOf(code) >= 0 ? code + ' ' + CAT_NAMES[code] : 'AVE 想法';
   const prio = PRIORITIES.indexOf(str(body['优先级'])) >= 0 ? str(body['优先级']) : 'P3';
   const isPublic = body['是否公开'] === undefined ? !isSecurityCode(code) : Boolean(body['是否公开']);
   const contact = str(body['联系方式'], 120);
+  const reporter = session ? (session.n || session.u || '星友') : str(body['报告人'], 30) || '匿名星友';
+  const avatar = session && session.av ? String(session.av).slice(0, 400) : '';
   const report = {
     _id: newId(),
     '标题': title,
@@ -272,6 +388,8 @@ function createReport(db, body) {
     '状态': '待审核',
     '优先级': prio,
     '报告人': reporter,
+    '报告人头像': avatar,
+    '用户ID': session ? session.id : '',
     '详细描述': desc,
     '复现步骤': str(body['复现步骤'], 1000),
     '期望结果': str(body['期望结果'], 1000),
@@ -291,11 +409,7 @@ function createReport(db, body) {
 
 function patchReport(db, id, body) {
   const report = db.reports.find((r) => r._id === id);
-  if (!report) {
-    const err = new Error('工单不存在');
-    err.statusCode = 404;
-    throw err;
-  }
+  if (!report) throw httpError(404, '工单不存在');
   if (body && typeof body.set === 'object' && body.set) {
     for (const key of PATCH_SET_FIELDS) {
       if (!(key in body.set)) continue;
@@ -321,23 +435,30 @@ function patchReport(db, id, body) {
   return report;
 }
 
-function addComment(db, reportId, body, official) {
+function deleteReport(db, id) {
+  const idx = db.reports.findIndex((r) => r._id === id);
+  if (idx < 0) throw httpError(404, '工单不存在');
+  const report = db.reports[idx];
+  const code = report['编号'];
+  db.reports.splice(idx, 1);
+  const before = db.comments.length;
+  db.comments = db.comments.filter((c) => c['工单编号'] !== code);
+  return { removed: code, removedComments: before - db.comments.length };
+}
+
+function addComment(db, reportId, body, session) {
   const report = db.reports.find((r) => r._id === reportId);
-  if (!report) {
-    const err = new Error('工单不存在');
-    err.statusCode = 404;
-    throw err;
-  }
+  if (!report) throw httpError(404, '工单不存在');
   const content = str(body['内容'], 500);
-  if (!content) {
-    const err = new Error('评论内容不能为空');
-    err.statusCode = 400;
-    throw err;
-  }
+  if (!content) throw httpError(400, '评论内容不能为空');
+  const official = session && session.r === 'admin';
+  const author = session ? (session.n || session.u || '星友') : (str(body['作者'], 30) || '匿名星友');
+  const avatar = session && session.av ? String(session.av).slice(0, 400) : '';
   const comment = {
     _id: newId(),
     '工单编号': report['编号'],
-    '作者': str(body['作者'], 30) || (official ? 'Nyanlight 管理员' : '匿名星友'),
+    '作者': author,
+    '作者头像': avatar,
     '内容': content,
     '是否官方': Boolean(official),
     '提交时间': nowIso()
@@ -346,8 +467,253 @@ function addComment(db, reportId, body, official) {
   return comment;
 }
 
+function createInvites(db, count, createdBy) {
+  const n = Math.min(5, Math.max(1, Number(count) || 1));
+  const made = [];
+  for (let i = 0; i < n; i++) {
+    let code;
+    do { code = generateInviteCode(); } while (db.invites.some(inv => inv.code === code));
+    const inv = { code, createdBy, createdAt: nowIso(), usedAt: null, usedBy: null, revoked: false };
+    db.invites.push(inv);
+    made.push(inv);
+  }
+  return made;
+}
+
+function inviteStatus(inv) {
+  if (inv.revoked) return 'revoked';
+  if (inv.usedAt) return 'used';
+  return 'unused';
+}
+
+function revokeInvite(db, rawCode) {
+  const flat = normalizeInvite(rawCode);
+  const inv = db.invites.find(i => normalizeInvite(i.code) === flat);
+  if (!inv) throw httpError(404, '邀请码不存在');
+  if (inv.usedAt) throw httpError(400, '已使用的邀请码不能撤销');
+  inv.revoked = true;
+  return inv;
+}
+
+/* 邀请码注册管理员：校验邀请码 → 创建管理员 → 邀请码立即失效 */
+function registerAdmin(db, body) {
+  const flat = normalizeInvite(body.invite);
+  const inv = db.invites.find(i => normalizeInvite(i.code) === flat);
+  if (!inv || inv.revoked) throw httpError(400, '邀请码无效或已失效');
+  if (inv.usedAt) throw httpError(400, '邀请码已被使用');
+  const username = str(body.username, 20);
+  const password = String(body.password || '');
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) throw httpError(400, '用户名需为 3-20 位字母、数字或下划线');
+  if (username.toLowerCase() === ADMIN_USERNAME.toLowerCase()) throw httpError(400, '该用户名为系统保留');
+  if (db.admins.some(a => !a.super && String(a.username).toLowerCase() === username.toLowerCase())) {
+    throw httpError(400, '用户名已存在');
+  }
+  if (password.length < 6 || password.length > 64) throw httpError(400, '密码长度需为 6-64 位');
+  const record = {
+    _id: newId(),
+    username,
+    super: false,
+    saltHash: hashPassword(password),
+    qqOpenid: '',
+    qqNickname: '',
+    qqAvatar: '',
+    createdAt: nowIso(),
+    createdBy: inv.createdBy || ''
+  };
+  db.admins.push(record);
+  inv.usedAt = nowIso();
+  inv.usedBy = username;
+  return record;
+}
+
+function adminProfile(rec) {
+  return {
+    id: rec._id,
+    username: rec.username,
+    super: Boolean(rec.super),
+    qqBound: Boolean(rec.qqOpenid),
+    qqNickname: rec.qqNickname || '',
+    qqAvatar: rec.qqAvatar || '',
+    createdAt: rec.createdAt || '',
+    createdBy: rec.createdBy || ''
+  };
+}
+
 /* ------------------------------------------------------------------ */
-/* HTTP                                                                 */
+/* QQ OAuth                                                            */
+/* ------------------------------------------------------------------ */
+
+function qqAuthorizeUrl(state) {
+  const params = new URLSearchParams({
+    response_type: 'code',
+    client_id: QQ_APP_ID,
+    redirect_uri: QQ_REDIRECT_URI,
+    state,
+    scope: 'get_user_info'
+  });
+  return 'https://graph.qq.com/oauth2.0/authorize?' + params.toString();
+}
+
+async function qqExchangeCode(code) {
+  const params = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: QQ_APP_ID,
+    client_secret: QQ_APP_KEY,
+    code,
+    redirect_uri: QQ_REDIRECT_URI,
+    fmt: 'json'
+  });
+  const res = await fetch('https://graph.qq.com/oauth2.0/token?' + params.toString(), { headers: { 'User-Agent': 'xpax-feedback' } });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (_) {
+    const q = new URLSearchParams(text);
+    data = Object.fromEntries(q.entries());
+  }
+  if (!data || !data.access_token) throw httpError(502, 'QQ 授权失败：' + (text || '').slice(0, 100));
+  return data.access_token;
+}
+
+async function qqOpenid(accessToken) {
+  const res = await fetch('https://graph.qq.com/oauth2.0/me?access_token=' + encodeURIComponent(accessToken) + '&fmt=json', { headers: { 'User-Agent': 'xpax-feedback' } });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (_) {
+    const m = text.match(/\{[\s\S]*?\}/);
+    if (m) { try { data = JSON.parse(m[0]); } catch (e) { data = null; } }
+  }
+  if (!data || !data.openid) throw httpError(502, 'QQ 授权失败：无法获取 openid');
+  return data.openid;
+}
+
+async function qqUserInfo(accessToken, openid) {
+  const params = new URLSearchParams({
+    access_token: accessToken,
+    oauth_consumer_key: QQ_APP_ID,
+    openid
+  });
+  const res = await fetch('https://graph.qq.com/user/get_user_info?' + params.toString(), { headers: { 'User-Agent': 'xpax-feedback' } });
+  const data = await res.json().catch(() => null);
+  if (!data || Number(data.ret) !== 0) {
+    throw httpError(502, 'QQ 用户信息获取失败：' + ((data && data.msg) || '未知错误'));
+  }
+  const rawAvatar = data.figureurl_qq_2 || data.figureurl_qq_1 || data.figureurl_qq_3 || '';
+  const avatar = String(rawAvatar).replace(/^http:\/\//, 'https://');
+  return {
+    nickname: str(data.nickname, 30) || 'QQ 用户',
+    avatar
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Site monitor (每 60 秒 ping 一次)                                    */
+/* ------------------------------------------------------------------ */
+
+const MONITOR_INTERVAL_MS = Math.max(10, Number(process.env.MONITOR_INTERVAL_SEC || 60)) * 1000;
+const MONITOR_TIMEOUT_MS = 20000;
+
+function defaultTargets() {
+  const selfUrl = (process.env.RENDER_EXTERNAL_URL || ('http://127.0.0.1:' + PORT)).replace(/\/$/, '') + '/api/health';
+  return [
+    { id: 'xpax', name: SITE_NAME, url: selfUrl },
+    { id: 'nyanlight', name: 'Nyanlight 知识星域', url: 'https://nyanlight.qd.je/' },
+    { id: 'myblog', name: 'Myblog', url: 'https://myblog-vbpo.onrender.com/api/health' },
+    { id: 'leoblog', name: 'leoblog', url: 'https://leoblog.onrender.com/api/health' }
+  ];
+}
+
+function parseTargets() {
+  const raw = String(process.env.MONITOR_TARGETS || '').trim();
+  if (!raw) return defaultTargets();
+  const out = [];
+  raw.split(',').forEach((part, i) => {
+    const s = part.trim();
+    if (!s) return;
+    const eq = s.indexOf('=');
+    if (eq <= 0) return;
+    const name = s.slice(0, eq).trim();
+    const url = s.slice(eq + 1).trim();
+    if (!/^https?:\/\//.test(url)) return;
+    out.push({ id: 't' + (i + 1), name, url });
+  });
+  return out.length ? out : defaultTargets();
+}
+
+const monitor = {
+  startedAt: Date.now(),
+  lastRunAt: 0,
+  running: false,
+  targets: parseTargets().map(t => Object.assign({}, t, { history: [], last: null }))
+};
+
+async function pingTarget(t) {
+  const t0 = Date.now();
+  let ok = false, code = 0;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), MONITOR_TIMEOUT_MS);
+    const res = await fetch(t.url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: ctrl.signal,
+      headers: { 'User-Agent': 'XPAX-Monitor/1.0' }
+    });
+    code = res.status;
+    ok = res.status < 500;
+    clearTimeout(timer);
+    try { await res.arrayBuffer(); } catch (e) { /* ignore body */ }
+  } catch (err) {
+    ok = false;
+    code = 0;
+  }
+  const ms = Date.now() - t0;
+  t.history.push([Math.floor(Date.now() / 1000), ok ? 1 : 0, ms, code]);
+  if (t.history.length > 120) t.history.shift();
+  t.last = { ok: ok, ms: ms, code: code, at: Date.now() };
+}
+
+async function runMonitor() {
+  if (monitor.running) return;
+  monitor.running = true;
+  try {
+    await Promise.all(monitor.targets.map(pingTarget));
+    monitor.lastRunAt = Date.now();
+  } catch (err) {
+    console.error('[monitor]', err.message);
+  } finally {
+    monitor.running = false;
+  }
+}
+
+function statusSnapshot() {
+  const targets = monitor.targets.map(t => {
+    const total = t.history.length;
+    const up = t.history.filter(h => h[1] === 1).length;
+    return {
+      id: t.id,
+      name: t.name,
+      url: t.url,
+      state: t.last ? (t.last.ok ? 'up' : 'down') : 'pending',
+      latencyMs: t.last ? t.last.ms : 0,
+      code: t.last ? t.last.code : 0,
+      lastCheck: t.last ? t.last.at : 0,
+      uptimePct: total ? Math.round((up / total) * 1000) / 10 : 100,
+      history: t.history.slice(-60).map(h => [h[0], h[1], h[2]])
+    };
+  });
+  return {
+    site: SITE_NAME,
+    intervalSec: Math.round(MONITOR_INTERVAL_MS / 1000),
+    startedAt: monitor.startedAt,
+    lastRunAt: monitor.lastRunAt,
+    uptimeSec: Math.floor(process.uptime()),
+    storage: USE_GITHUB ? 'github' : 'local',
+    targets
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* HTTP                                                                */
 /* ------------------------------------------------------------------ */
 
 function sendJson(res, status, data) {
@@ -357,6 +723,12 @@ function sendJson(res, status, data) {
     'Cache-Control': 'no-store'
   });
   res.end(payload);
+}
+
+function redirect(res, location, extraHeaders) {
+  const headers = Object.assign({ Location: location, 'Cache-Control': 'no-store' }, extraHeaders || {});
+  res.writeHead(302, headers);
+  res.end();
 }
 
 function readBody(req) {
@@ -410,55 +782,249 @@ function serveStatic(req, res, pathname) {
   });
 }
 
-async function handleApi(req, res, pathname) {
+async function handleQqCallback(req, res, url) {
+  const q = url.searchParams;
+  const back = '/?qqerr=';
+  if (q.get('error')) return redirect(res, back + encodeURIComponent(q.get('error')));
+  const state = verifyToken(q.get('state'), 'qqstate:');
+  if (!state) return redirect(res, back + 'state');
+  if (state.exp && Date.now() > state.exp) return redirect(res, back + 'state_expired');
+  const code = q.get('code');
+  if (!code) return redirect(res, back + 'nocode');
   try {
-    const isAdmin = isAdminAuthed(req);
-    if (req.method === 'POST' && pathname === '/api/admin/login') {
-      const body = await readBody(req);
-      if (!passwordMatches(body.password)) return sendJson(res, 401, { error: '管理员密码错误' });
-      res.setHeader('Set-Cookie', adminCookieHeader(false));
-      return sendJson(res, 200, { ok: true });
+    const token = await qqExchangeCode(code);
+    const openid = await qqOpenid(token);
+    const info = await qqUserInfo(token, openid);
+    const intent = state.i || 'user';
+    if (intent === 'admin') {
+      const db = await readDb();
+      const rec = db.admins.find(a => a.qqOpenid && a.qqOpenid === openid);
+      if (!rec) return redirect(res, back + 'not_bound');
+      const session = { r: 'admin', id: rec._id, u: rec.username, n: info.nickname, av: info.avatar, exp: Date.now() + SESSION_TTL_MS };
+      return redirect(res, '/?qq=admin#/admin', { 'Set-Cookie': sessionCookieHeader(session) });
     }
-    if (req.method === 'POST' && pathname === '/api/admin/logout') {
-      res.setHeader('Set-Cookie', adminCookieHeader(true));
-      return sendJson(res, 200, { ok: true });
+    if (intent === 'bind') {
+      if (!state.aid) return redirect(res, back + 'session');
+      await mutator((db) => {
+        const rec = db.admins.find(a => a._id === state.aid);
+        if (!rec) throw httpError(404, '管理员不存在');
+        rec.qqOpenid = openid;
+        rec.qqNickname = info.nickname;
+        rec.qqAvatar = info.avatar;
+        return rec;
+      });
+      const session = { r: 'admin', id: state.aid, u: state.u || 'admin', n: info.nickname, av: info.avatar, exp: Date.now() + SESSION_TTL_MS };
+      return redirect(res, '/?qq=bound#/admin', { 'Set-Cookie': sessionCookieHeader(session) });
     }
-    if (req.method === 'GET' && pathname === '/api/admin/status') {
-      return sendJson(res, 200, { admin: isAdmin });
+    /* intent === 'user' */
+    const user = await mutator((db) => {
+      let u = db.users.find(x => x.openid === openid);
+      if (!u) {
+        u = { _id: newId(), openid, nickname: info.nickname, avatar: info.avatar, createdAt: nowIso(), lastLoginAt: nowIso() };
+        db.users.push(u);
+      } else {
+        u.nickname = info.nickname;
+        u.avatar = info.avatar;
+        u.lastLoginAt = nowIso();
+      }
+      return u;
+    });
+    const session = { r: 'user', id: user._id, n: user.nickname, av: user.avatar, exp: Date.now() + SESSION_TTL_MS };
+    return redirect(res, '/?qq=user#/home', { 'Set-Cookie': sessionCookieHeader(session) });
+  } catch (err) {
+    console.error('[qq] callback error:', err.message);
+    return redirect(res, back + 'exchange');
+  }
+}
+
+async function handleApi(req, res, pathname, url) {
+  try {
+    const session = getSession(req);
+    const isAdmin = Boolean(session && session.r === 'admin');
+    const method = req.method;
+
+    /* ---------------- public ---------------- */
+    if (method === 'GET' && pathname === '/api/health') {
+      return sendJson(res, 200, { ok: true, site: SITE_NAME, storage: USE_GITHUB ? 'github' : 'local', time: nowIso(), uptime: Math.floor(process.uptime()) });
     }
-    if (req.method === 'GET' && pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, storage: USE_GITHUB ? 'github' : 'local', time: nowIso() });
+    if (method === 'GET' && pathname === '/api/status') {
+      return sendJson(res, 200, statusSnapshot());
     }
-    if (req.method === 'GET' && (pathname === '/api/bootstrap' || pathname === '/api/reports')) {
-      const db = USE_GITHUB ? (await readGithubDb()).db : readLocalDb();
+    if (method === 'GET' && pathname === '/api/qq/config') {
+      return sendJson(res, 200, { enabled: QQ_ENABLED });
+    }
+
+    /* ---------------- auth ---------------- */
+    if (method === 'GET' && pathname === '/api/auth/me') {
+      return sendJson(res, 200, { auth: sessionInfo(session), qqEnabled: QQ_ENABLED });
+    }
+    if (method === 'GET' && pathname === '/api/bootstrap') {
+      const db = await readDb();
+      return sendJson(res, 200, {
+        reports: db.reports,
+        comments: db.comments,
+        stats: statsOf(db),
+        auth: sessionInfo(session),
+        qqEnabled: QQ_ENABLED
+      });
+    }
+    if (method === 'GET' && pathname === '/api/reports') {
+      const db = await readDb();
       return sendJson(res, 200, { reports: db.reports, comments: db.comments, stats: statsOf(db) });
     }
-    if (req.method === 'GET' && pathname === '/api/stats') {
-      const db = USE_GITHUB ? (await readGithubDb()).db : readLocalDb();
+    if (method === 'GET' && pathname === '/api/stats') {
+      const db = await readDb();
       return sendJson(res, 200, statsOf(db));
     }
-    if (req.method === 'POST' && pathname === '/api/reports') {
+    if (method === 'POST' && pathname === '/api/auth/logout') {
+      res.setHeader('Set-Cookie', sessionCookieHeader(null, true));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (method === 'POST' && pathname === '/api/auth/local') {
+      if (QQ_ENABLED) return sendJson(res, 403, { error: '本站在线 QQ 登录已启用，请使用 QQ 登录' });
       const body = await readBody(req);
-      const report = await mutator((db) => createReport(db, body));
+      const nickname = str(body.nickname, 20);
+      if (nickname.length < 1) return sendJson(res, 400, { error: '请输入昵称' });
+      const openid = 'local:' + crypto.createHash('sha1').update(nickname).digest('hex').slice(0, 16);
+      const user = await mutator((db) => {
+        let u = db.users.find(x => x.openid === openid);
+        if (!u) {
+          u = { _id: newId(), openid, nickname, avatar: '', createdAt: nowIso(), lastLoginAt: nowIso() };
+          db.users.push(u);
+        } else {
+          u.nickname = nickname;
+          u.lastLoginAt = nowIso();
+        }
+        return u;
+      });
+      const s = { r: 'user', id: user._id, n: user.nickname, av: user.avatar || '', exp: Date.now() + SESSION_TTL_MS };
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+
+    /* QQ OAuth 入口 */
+    if (method === 'GET' && pathname === '/api/auth/qq/start') {
+      const intentRaw = String(url.searchParams.get('intent') || 'user');
+      const intent = ['user', 'admin', 'bind'].indexOf(intentRaw) >= 0 ? intentRaw : 'user';
+      if (!QQ_ENABLED) return redirect(res, '/?qqerr=not_configured#/home');
+      if (intent === 'bind' && !isAdmin) return redirect(res, '/?qqerr=admin_required#/home');
+      const payload = { i: intent, exp: Date.now() + 10 * 60 * 1000 };
+      if (intent === 'bind') { payload.aid = session.id; payload.u = session.u || ''; }
+      return redirect(res, qqAuthorizeUrl(signToken(payload, 'qqstate:')));
+    }
+    if (method === 'GET' && pathname === '/api/auth/qq/callback') {
+      return await handleQqCallback(req, res, url);
+    }
+
+    /* ---------------- admin auth ---------------- */
+    if (method === 'POST' && pathname === '/api/admin/login') {
+      const body = await readBody(req);
+      const username = str(body.username, 30) || ADMIN_USERNAME;
+      const password = String(body.password || '');
+      if (!password) return sendJson(res, 400, { error: '请输入密码' });
+      if (username.toLowerCase() === ADMIN_USERNAME.toLowerCase()) {
+        if (!safeEqual(password, ADMIN_PASSWORD)) return sendJson(res, 401, { error: '管理员账号或密码错误' });
+        const rec = await mutator((db) => ensureSuperAdmin(db));
+        const s = { r: 'admin', id: rec._id, u: rec.username, n: rec.qqNickname || rec.username, av: rec.qqAvatar || '', exp: Date.now() + SESSION_TTL_MS };
+        res.setHeader('Set-Cookie', sessionCookieHeader(s));
+        return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+      }
+      const db = await readDb();
+      const rec = db.admins.find(a => !a.super && String(a.username).toLowerCase() === username.toLowerCase());
+      if (!rec || !verifyPassword(password, rec.saltHash)) return sendJson(res, 401, { error: '管理员账号或密码错误' });
+      const s = { r: 'admin', id: rec._id, u: rec.username, n: rec.qqNickname || rec.username, av: rec.qqAvatar || '', exp: Date.now() + SESSION_TTL_MS };
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+    if (method === 'POST' && pathname === '/api/admin/register') {
+      const body = await readBody(req);
+      const rec = await mutator((db) => registerAdmin(db, body));
+      const s = { r: 'admin', id: rec._id, u: rec.username, n: rec.qqNickname || rec.username, av: rec.qqAvatar || '', exp: Date.now() + SESSION_TTL_MS };
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 201, { ok: true, auth: sessionInfo(s) });
+    }
+    if (method === 'GET' && pathname === '/api/admin/status') {
+      return sendJson(res, 200, { admin: isAdmin, auth: sessionInfo(session) });
+    }
+
+    /* ---------------- reports ---------------- */
+    if (method === 'POST' && pathname === '/api/reports') {
+      if (!session) return sendJson(res, 401, { error: '请先登录后再提交反馈' });
+      const body = await readBody(req);
+      const report = await mutator((db) => createReport(db, body, session));
       return sendJson(res, 201, { report });
     }
     let m = pathname.match(/^\/api\/reports\/([^/]+)\/comments$/);
-    if (req.method === 'POST' && m) {
+    if (method === 'POST' && m) {
+      if (!session) return sendJson(res, 401, { error: '请先登录后再评论' });
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
-      const comment = await mutator((db) => addComment(db, id, body, isAdmin));
+      const comment = await mutator((db) => addComment(db, id, body, session));
       return sendJson(res, 201, { comment });
     }
     m = pathname.match(/^\/api\/reports\/([^/]+)$/);
-    if (req.method === 'PATCH' && m) {
+    if (method === 'PATCH' && m) {
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
-      if (body && body.set && typeof body.set === 'object' && Object.keys(body.set).length > 0 && !isAdmin) {
-        return sendJson(res, 403, { error: '需要管理员登录才能修改工单状态' });
-      }
+      const hasSet = body && body.set && typeof body.set === 'object' && Object.keys(body.set).length > 0;
+      if (hasSet && !isAdmin) return sendJson(res, 403, { error: '需要管理员登录才能修改工单状态' });
+      const inc = (body && typeof body.inc === 'object' && body.inc) || {};
+      const incKeys = Object.keys(inc);
+      const nonViewInc = incKeys.filter(k => k !== '浏览量');
+      if (nonViewInc.length && !session) return sendJson(res, 401, { error: '请先登录后再操作' });
       const report = await mutator((db) => patchReport(db, id, body));
       return sendJson(res, 200, { report });
     }
+    if (method === 'DELETE' && m) {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录才能删除工单' });
+      const id = decodeURIComponent(m[1]);
+      const result = await mutator((db) => deleteReport(db, id));
+      return sendJson(res, 200, { ok: true, result });
+    }
+
+    /* ---------------- admin panel ---------------- */
+    if (method === 'GET' && pathname === '/api/admin/invites') {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      const db = await readDb();
+      const invites = db.invites.slice().sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .map(inv => ({ code: inv.code, status: inviteStatus(inv), createdAt: inv.createdAt, usedAt: inv.usedAt, usedBy: inv.usedBy, createdBy: inv.createdBy }));
+      return sendJson(res, 200, { invites });
+    }
+    if (method === 'POST' && pathname === '/api/admin/invites') {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      const body = await readBody(req);
+      const made = await mutator((db) => createInvites(db, body.count, session.u || ADMIN_USERNAME));
+      return sendJson(res, 201, { invites: made.map(inv => ({ code: inv.code, status: 'unused', createdAt: inv.createdAt })) });
+    }
+    m = pathname.match(/^\/api\/admin\/invites\/([^/]+)$/);
+    if (method === 'DELETE' && m) {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      const inv = await mutator((db) => revokeInvite(db, decodeURIComponent(m[1])));
+      return sendJson(res, 200, { ok: true, code: inv.code });
+    }
+    if (method === 'GET' && pathname === '/api/admin/admins') {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      const db = await readDb();
+      const superRec = db.admins.find(a => a.super);
+      const list = db.admins.slice().sort((a, b) => (a.super ? -1 : 0) - (b.super ? -1 : 0)).map(adminProfile);
+      if (!superRec) list.unshift({ id: 'super', username: ADMIN_USERNAME, super: true, qqBound: false, qqNickname: '', qqAvatar: '', createdAt: '' });
+      return sendJson(res, 200, { admins: list, me: sessionInfo(session) });
+    }
+    if (method === 'POST' && pathname === '/api/admin/qq/unbind') {
+      if (!isAdmin) return sendJson(res, 403, { error: '需要管理员登录' });
+      await mutator((db) => {
+        const rec = db.admins.find(a => a._id === session.id);
+        if (!rec) throw httpError(404, '管理员不存在');
+        rec.qqOpenid = '';
+        rec.qqNickname = '';
+        rec.qqAvatar = '';
+        return rec;
+      });
+      const s = { r: 'admin', id: session.id, u: session.u, n: session.u || ADMIN_USERNAME, av: '', exp: Date.now() + SESSION_TTL_MS };
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+
     return sendJson(res, 404, { error: '接口不存在' });
   } catch (err) {
     const code = err.statusCode || 500;
@@ -471,7 +1037,7 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
   if (pathname.startsWith('/api/')) {
-    handleApi(req, res, pathname);
+    handleApi(req, res, pathname, url);
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -480,7 +1046,14 @@ const server = http.createServer((req, res) => {
   serveStatic(req, res, pathname);
 });
 
+let monitorTimer = null;
 server.listen(PORT, () => {
-  console.log(`[nyanlight-feedback] listening on http://localhost:${PORT}`);
-  console.log(`[nyanlight-feedback] storage: ${USE_GITHUB ? `github (${GITHUB_REPO}/${GITHUB_DATA_PATH}@${GITHUB_BRANCH})` : 'local (' + LOCAL_DATA_FILE + ')'}`);
+  console.log(`[xpax-feedback] listening on http://localhost:${PORT}`);
+  console.log(`[xpax-feedback] storage: ${USE_GITHUB ? `github (${GITHUB_REPO}/${GITHUB_DATA_PATH}@${GITHUB_BRANCH})` : 'local (' + LOCAL_DATA_FILE + ')'}`);
+  console.log(`[xpax-feedback] qq oauth: ${QQ_ENABLED ? 'enabled' : 'not configured (local nickname login fallback)'}`);
+  setTimeout(() => {
+    runMonitor();
+    monitorTimer = setInterval(runMonitor, MONITOR_INTERVAL_MS);
+    if (monitorTimer.unref) monitorTimer.unref();
+  }, 1500);
 });

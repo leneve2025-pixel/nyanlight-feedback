@@ -1,8 +1,8 @@
 {
   "name": "nyanlight-feedback",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Nyanlight 反馈星域 —— 面向 Nyanlight 知识星域的反馈 / 漏洞追踪平台（MD3E 风格，Node.js）",
+  "description": "XPAX 反馈站 —— One UI 风格的问题反馈 / 漏洞追踪平台（QQ 登录、邀请码管理员、状态监控、Node.js + GitHub 存储）",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -13,7 +13,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/<your-name>/nyanlight-feedback.git"
+    "url": "https://github.com/leneve2025-pixel/nyanlight-feedback.git"
   },
   "license": "MIT"
 }
