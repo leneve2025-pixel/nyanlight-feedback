@@ -11,11 +11,11 @@
 - **工单详情**：编号、状态、优先级、报告人头像（自动取自登录账号）、描述 / 复现步骤 / 期望结果 / 环境信息、私密披露标识、审核结论横幅、表情反应、点赞（票数）、收藏、评论区、上下篇；管理员可改状态 / 精华 / 置顶 / 删除工单。
 - **提交反馈**：登录后提交；分类选择、自动编号预览、草稿本地缓存；报告人昵称与头像自动采集自登录账号。
 - **账号体系**
-  - **USER 登录**：QQ 一键登录（QQ 互联 OAuth 2.0），自动采集 QQ 昵称与头像并创建 USER 账号。
+  - **USER 登录**：GitHub 一键登录（GitHub OAuth），自动采集 GitHub 昵称与头像并创建 USER 账号。
   - **管理员登录**：独立入口，用户名 + 密码。初始超级管理员默认 `admin`，密码来自环境变量 `ADMIN_PASSWORD`（默认 `nyanlight-admin-2027`）。
-  - **绑定 QQ**：管理员可在「管理 → 管理员」绑定 / 解绑 QQ，绑定后可在管理员登录窗口用 QQ 一键进入后台。
+  - **绑定 GitHub**：管理员可在「管理 → 管理员」绑定 / 解绑 GitHub，绑定后可在管理员登录窗口用 GitHub 一键进入后台。
   - **邀请码注册管理员**：后台「邀请码」生成，格式 5×5 共 25 位（每 5 位一组，字符集不含 `A` `D` `F` `0` `1`），一次性使用、用完失效，未使用的可撤销；注册入口在「管理员登录 → 邀请码注册」。
-- **管理后台**：审核工单（审核结论 + 官方通知）、删除工单（关联评论一并删除）、邀请码管理、管理员与 QQ 绑定管理。
+- **管理后台**：审核工单（审核结论 + 官方通知）、删除工单（关联评论一并删除）、邀请码管理、管理员与 GitHub 绑定管理。
 - **网站状态**：服务端每 60 秒 ping 一次监控目标（默认 XPAX 自身、Nyanlight 知识星域、Myblog、leoblog），「状态」页显示在线状态、延迟、在线率与最近 30 次结果；可用 `MONITOR_TARGETS` 自定义。
 - **反馈机制**：完整说明页（分类表、编号规则、状态流转、优先级、提交规范、安全披露、账号与邀请码、状态监控、生命周期）。
 
@@ -28,15 +28,15 @@
 | `GITHUB_TOKEN` / `GITHUB_REPO` / `GITHUB_BRANCH` / `GITHUB_DATA_PATH` | GitHub 存储（Contents API）；不配置时回退本地 `data/db.json` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | 超级管理员账号密码（默认 `admin` / `nyanlight-admin-2027`） |
 | `SESSION_SECRET` | 会话 Cookie 签名密钥（不填则由管理员密码派生） |
-| `QQ_APP_ID` / `QQ_APP_KEY` / `QQ_REDIRECT_URI` | QQ 互联 OAuth；未配置时前端回退为本地昵称登录，便于调试 |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` / `GITHUB_OAUTH_REDIRECT_URI` | GitHub OAuth；未配置时前端回退为本地昵称登录，便于调试 |
 | `MONITOR_TARGETS` | 状态监控目标，格式 `名称=URL,名称=URL`；留空用默认 4 个站点 |
 | `MONITOR_INTERVAL_SEC` | 监控间隔秒数，默认 60 |
 
-### QQ 互联配置
+### GitHub OAuth 配置
 
-1. 在 [QQ 互联](https://connect.qq.com/) 创建网站应用，拿到 `APP ID` 与 `APP Key`。
-2. 回调地址填 `https://<你的域名>/api/auth/qq/callback`（与 `QQ_REDIRECT_URI` 一致）。
-3. 在 Render 环境变量填入 `QQ_APP_ID`、`QQ_APP_KEY`（可选 `QQ_REDIRECT_URI`），重新部署即可启用 QQ 一键登录与管理员绑定 QQ。
+1. 打开 [GitHub Developer settings → New OAuth App](https://github.com/settings/applications/new)。
+2. 填写：Application name 随意；Homepage URL `https://nyanlight-feedback.onrender.com`；Authorization callback URL `https://nyanlight-feedback.onrender.com/api/auth/github/callback`，创建后生成 Client secret。
+3. 在 Render 环境变量填入 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，重新部署即可启用 GitHub 一键登录与管理员绑定 GitHub。
 
 ## 快速开始
 
@@ -46,7 +46,7 @@ npm start            # http://localhost:3000 （默认使用 data/db.json）
 
 ### 部署到 Render
 
-仓库已含 `render.yaml`：新建 Web Service 指向本仓库，Environment 填入 `GITHUB_TOKEN`、`GITHUB_REPO`（`ADMIN_PASSWORD`、`QQ_APP_ID`、`QQ_APP_KEY` 按需）。
+仓库已含 `render.yaml`：新建 Web Service 指向本仓库，Environment 填入 `GITHUB_TOKEN`、`GITHUB_REPO`（`ADMIN_PASSWORD`、`GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` 按需）。
 
 - Build Command：`npm install`
 - Start Command：`npm start`
@@ -57,18 +57,18 @@ npm start            # http://localhost:3000 （默认使用 data/db.json）
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/bootstrap` | 工单 + 评论 + 统计 + 当前登录信息 + QQ 是否启用 |
+| GET | `/api/bootstrap` | 工单 + 评论 + 统计 + 当前登录信息 + GitHub 登录是否启用 |
 | GET | `/api/status` | 网站状态监控快照 |
 | GET | `/api/auth/me` | 当前登录身份 |
 | POST | `/api/auth/logout` | 退出登录 |
-| GET | `/api/auth/qq/start?intent=user\|admin\|bind` | 发起 QQ 登录 / 管理员 QQ 登录 / 管理员绑定 QQ |
-| GET | `/api/auth/qq/callback` | QQ OAuth 回调 |
-| POST | `/api/auth/local` | 本地昵称登录（仅当 QQ 未配置时可用） |
+| GET | `/api/auth/github/start?intent=user\|admin\|bind` | 发起 GitHub 登录 / 管理员 GitHub 登录 / 管理员绑定 GitHub |
+| GET | `/api/auth/github/callback` | GitHub OAuth 回调 |
+| POST | `/api/auth/local` | 本地昵称登录（仅当 GitHub 登录未配置时可用） |
 | POST | `/api/admin/login` | 管理员账号密码登录 |
 | POST | `/api/admin/register` | 邀请码注册管理员 `{invite, username, password}` |
 | GET / POST / DELETE | `/api/admin/invites[/:code]` | 列出 / 生成 / 撤销邀请码 |
 | GET | `/api/admin/admins` | 管理员列表 |
-| POST | `/api/admin/qq/unbind` | 解绑当前管理员 QQ |
+| POST | `/api/admin/oauth/unbind` | 解绑当前管理员 GitHub |
 | POST | `/api/reports` | 提交工单（需登录） |
 | PATCH | `/api/reports/:id` | 管理员 `{set:{状态,优先级,精华,置顶}}`；登录用户 `{inc:{票数,收藏数}}`；浏览量匿名可加 |
 | DELETE | `/api/reports/:id` | 管理员删除工单（连同评论） |
@@ -78,7 +78,7 @@ npm start            # http://localhost:3000 （默认使用 data/db.json）
 
 ```
 nyanlight-feedback/
-├─ server.js            Node.js 服务（账号、QQ OAuth、邀请码、工单、状态监控、GitHub/本地存储）
+├─ server.js            Node.js 服务（账号、GitHub OAuth、邀请码、工单、状态监控、GitHub/本地存储）
 ├─ package.json
 ├─ render.yaml          Render 部署配置
 ├─ .env.example

@@ -21,7 +21,7 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
-      - key: QQ_APP_ID
+      - key: GITHUB_CLIENT_ID
         sync: false
-      - key: QQ_APP_KEY
+      - key: GITHUB_CLIENT_SECRET
         sync: false

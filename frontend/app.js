@@ -15,7 +15,7 @@
 
   var reports = [], comments = [];
   var auth = null;          // {role, id, nickname, avatar, username?}
-  var qqEnabled = false;
+  var githubEnabled = false;
   var invites = [];
   var monitorData = null;
 
@@ -106,7 +106,7 @@
       reports = data.reports || [];
       comments = data.comments || [];
       auth = data.auth || null;
-      qqEnabled = Boolean(data.qqEnabled);
+      githubEnabled = Boolean(data.githubEnabled);
       applyStats(data.stats || {});
       renderStates();
     }).catch(function(err){
@@ -178,8 +178,8 @@
   }
   function closeAuth(){ $('authModal').classList.add('hidden'); }
   function syncQqUi(){
-    var cu = $('qqUserBtn'), ca = $('qqAdminBtn'), box = $('userLocalBox');
-    if (qqEnabled) {
+    var cu = $('ghUserBtn'), ca = $('ghAdminBtn'), box = $('userLocalBox');
+    if (githubEnabled) {
       if (cu) cu.classList.remove('hidden');
       if (ca) ca.classList.remove('hidden');
       if (box) box.classList.add('hidden');
@@ -192,7 +192,7 @@
   function openMe(){
     if (!auth) { openAuth('choose'); return; }
     setText($('meName'), auth.nickname);
-    setText($('meRole'), auth.role === 'admin' ? ('管理员 · @' + (auth.username || 'admin')) : 'USER · QQ 账号');
+    setText($('meRole'), auth.role === 'admin' ? ('管理员 · @' + (auth.username || 'admin')) : 'USER · GitHub 账号');
     paintAvatar($('meAvatar'), auth.nickname, auth.avatar);
     $('meAdminBtn').classList.toggle('hidden', auth.role !== 'admin');
     $('meBindBtn').classList.toggle('hidden', auth.role !== 'admin');
@@ -757,26 +757,26 @@
       info.appendChild(h('h3','','我的管理员账号'));
       info.appendChild(h('p','','@' + (auth.username || 'admin') + ' · ' + (meRec && meRec.super ? '超级管理员' : '管理员')));
       var row = h('div','admin-tools-row');
-      if (meRec && meRec.qqBound) {
-        row.appendChild(h('span','pill inv-unused','已绑定 QQ：' + meRec.qqNickname));
-        var ub = h('button','btn btn-danger btn-sm','解绑 QQ'); ub.type = 'button';
+      if (meRec && meRec.oauthBound) {
+        row.appendChild(h('span','pill inv-unused','已绑定 GitHub：' + meRec.oauthNickname));
+        var ub = h('button','btn btn-danger btn-sm','解绑 GitHub'); ub.type = 'button';
         ub.addEventListener('click', function(){
-          api('/api/admin/qq/unbind', {method:'POST'}).then(function(){
-            toast('已解绑 QQ'); loadData(); renderAdmins();
+          api('/api/admin/oauth/unbind', {method:'POST'}).then(function(){
+            toast('已解绑 GitHub'); loadData(); renderAdmins();
           }).catch(function(err){ toast('解绑失败：' + err.message); });
         });
         row.appendChild(ub);
       } else {
-        row.appendChild(h('span','pill st-已关闭','未绑定 QQ'));
-        var bb = h('button','btn btn-tonal btn-sm','绑定 QQ'); bb.type = 'button';
+        row.appendChild(h('span','pill st-已关闭','未绑定 GitHub'));
+        var bb = h('button','btn btn-tonal btn-sm','绑定 GitHub'); bb.type = 'button';
         bb.addEventListener('click', function(){
-          if (!qqEnabled) { toast('QQ 登录未配置（QQ_APP_ID / QQ_APP_KEY）'); return; }
-          location.href = '/api/auth/qq/start?intent=bind';
+          if (!githubEnabled) { toast('GitHub 登录未配置（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）'); return; }
+          location.href = '/api/auth/github/start?intent=bind';
         });
         row.appendChild(bb);
       }
       info.appendChild(row);
-      var tip = h('p','tiny','绑定 QQ 后可在「管理员登录」窗口用「QQ 登录（需已绑定管理员）」进入后台。');
+      var tip = h('p','tiny','绑定 GitHub 后可在「管理员登录」窗口用「GitHub 登录（需已绑定管理员）」进入后台。');
       tip.style.margin = '10px 0 0';
       info.appendChild(tip);
       pane.appendChild(info);
@@ -786,11 +786,11 @@
       (d.admins || []).forEach(function(a){
         var r = h('div','admin-row');
         var av = h('span','avatar'); av.style.width = '38px'; av.style.height = '38px'; av.style.fontSize = '14px';
-        paintAvatar(av, a.qqNickname || a.username, a.qqAvatar);
+        paintAvatar(av, a.oauthNickname || a.username, a.oauthAvatar);
         r.appendChild(av);
         var m = h('div','ar-main');
         m.appendChild(h('b','', a.username + (a.super ? ' · 超级管理员' : '')));
-        m.appendChild(h('small','', a.qqBound ? ('QQ 已绑定：' + a.qqNickname) : 'QQ 未绑定'));
+        m.appendChild(h('small','', a.oauthBound ? ('GitHub 已绑定：' + a.oauthNickname) : 'GitHub 未绑定'));
         r.appendChild(m);
         if (auth.id === a.id) r.appendChild(h('span','pill st-已确认','当前'));
         list.appendChild(r);
@@ -962,8 +962,8 @@
     $('regBtn').addEventListener('click', doRegister);
     $('meAdminBtn').addEventListener('click', function(){ closeAuth(); go('admin'); });
     $('meBindBtn').addEventListener('click', function(){
-      if (!qqEnabled) { setText($('meMsg'), 'QQ 登录未配置（QQ_APP_ID / QQ_APP_KEY）'); return; }
-      location.href = '/api/auth/qq/start?intent=bind';
+      if (!githubEnabled) { setText($('meMsg'), 'GitHub 登录未配置（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）'); return; }
+      location.href = '/api/auth/github/start?intent=bind';
     });
     $('meLogoutBtn').addEventListener('click', doLogout);
     $('meCloseBtn').addEventListener('click', closeAuth);
@@ -1071,20 +1071,20 @@
   function handleQueryFlags(){
     try {
       var params = new URLSearchParams(location.search);
-      var qq = params.get('qq');
-      var err = params.get('qqerr');
+      var gh = params.get('gh');
+      var err = params.get('autherr');
       var msgs = {
-        not_configured:'服务端尚未配置 QQ 登录（QQ_APP_ID / QQ_APP_KEY）',
-        state:'QQ 授权状态失效，请重试', state_expired:'QQ 授权已过期，请重试',
-        nocode:'QQ 授权已取消', not_bound:'该 QQ 尚未绑定管理员账号',
-        exchange:'QQ 授权失败，请重试', admin_required:'请先登录管理员后再绑定 QQ',
+        not_configured:'服务端尚未配置 GitHub 登录（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）',
+        state:'GitHub 授权状态失效，请重试', state_expired:'GitHub 授权已过期，请重试',
+        nocode:'GitHub 授权已取消', not_bound:'该 GitHub 账号尚未绑定管理员',
+        exchange:'GitHub 授权失败，请重试', admin_required:'请先登录管理员后再绑定 GitHub',
         session:'登录状态失效，请重新登录'
       };
-      if (qq === 'user') toast('QQ 登录成功');
-      else if (qq === 'admin') toast('管理员 QQ 登录成功');
-      else if (qq === 'bound') toast('QQ 绑定成功');
-      else if (err) toast('QQ 登录失败：' + (msgs[err] || err));
-      if (qq || err) {
+      if (gh === 'user') toast('GitHub 登录成功');
+      else if (gh === 'admin') toast('管理员 GitHub 登录成功');
+      else if (gh === 'bound') toast('GitHub 绑定成功');
+      else if (err) toast('GitHub 登录失败：' + (msgs[err] || err));
+      if (gh || err) {
         try { history.replaceState(null, '', location.pathname + (location.hash || '#/home')); } catch (e) {}
       }
     } catch (e) { /* ignore */ }
