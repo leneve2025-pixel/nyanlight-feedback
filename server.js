@@ -174,6 +174,7 @@ function formatInvite(flat) {
 }
 
 const CAT_CODES = ['AVE', 'BVE', 'CVE', 'DVE', 'EVE', 'FVE', 'GVE'];
+const SITE_TARGETS = ['小海的博客', 'Nyanlight 知识星域'];
 const CAT_NAMES = {
   AVE: '想法', BVE: '严重问题', CVE: '非严重问题', DVE: '重大安全事故',
   EVE: '后端安全事故', FVE: '前端安全事故', GVE: '上游问题'
@@ -376,6 +377,8 @@ function createReport(db, body, session) {
   const catRaw = str(body['分类'], 40);
   const code = (catRaw.match(/^[A-G]VE/) || ['AVE'])[0].slice(0, 3);
   const category = CAT_CODES.indexOf(code) >= 0 ? code + ' ' + CAT_NAMES[code] : 'AVE 想法';
+  const siteRaw = str(body['站点'], 40);
+  const site = SITE_TARGETS.indexOf(siteRaw) >= 0 ? siteRaw : SITE_TARGETS[0];
   const prio = PRIORITIES.indexOf(str(body['优先级'])) >= 0 ? str(body['优先级']) : 'P3';
   const isPublic = body['是否公开'] === undefined ? !isSecurityCode(code) : Boolean(body['是否公开']);
   const contact = str(body['联系方式'], 120);
@@ -386,6 +389,7 @@ function createReport(db, body, session) {
     '标题': title,
     '编号': nextSeq(db.reports, code),
     '分类': category,
+    '站点': site,
     '状态': '待审核',
     '优先级': prio,
     '报告人': reporter,

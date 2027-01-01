@@ -10,6 +10,7 @@
     {code:'FVE', glyph:'◇', name:'前端安全事故', desc:'XSS、CSRF、前端信息暴露', pri:'P0'},
     {code:'GVE', glyph:'☁', name:'上游问题', desc:'Render / Cloudflare 等第三方', pri:'P0'}
   ];
+  var SITES = ['小海的博客', 'Nyanlight 知识星域'];
   var STATUS = ['待审核','已确认','处理中','已修复','已关闭','无法复现','重复反馈','不予处理'];
   var PRIORITIES = ['P0','P1','P2','P3'];
 
@@ -19,7 +20,7 @@
   var invites = [];
   var monitorData = null;
 
-  var ui = { status:'全部', category:'全部', sort:'new', query:'', detailId:'', view:'home' };
+  var ui = { status:'全部', category:'全部', site:'全部', sort:'new', query:'', detailId:'', view:'home' };
   var reviewFilter = '待审核';
   var adminTab = 'review';
   var draftTimer = null, toastTimer = null;
@@ -78,6 +79,10 @@
   function catOf(code){
     for (var i=0;i<CATS.length;i++) if (CATS[i].code === code) return CATS[i];
     return CATS[0];
+  }
+  function siteOf(r){
+    var s = safe(val(r, '站点'));
+    return SITES.indexOf(s) >= 0 ? s : SITES[0];
   }
   function isAdmin(){ return !!(auth && auth.role === 'admin'); }
   function copyText(text, okMsg){
@@ -261,6 +266,13 @@
   /* ---------------- options ---------------- */
   function renderOptions(){
     var sf = $('catFilter'); if (!sf) return;
+    var stf = $('siteFilter');
+    if (stf) {
+      stf.innerHTML = '';
+      var allSite = h('option','','全部站点'); allSite.value = '全部'; stf.appendChild(allSite);
+      SITES.forEach(function(site){ var o = h('option','', site); o.value = site; stf.appendChild(o); });
+      stf.value = ui.site;
+    }
     sf.innerHTML = '';
     var allc = h('option','','全部分类'); allc.value = '全部'; sf.appendChild(allc);
     CATS.forEach(function(c){ var o = h('option','', c.code + ' ' + c.name); o.value = c.code; sf.appendChild(o); });
@@ -319,8 +331,9 @@
     var out = reports.filter(function(r){
       var okS = ui.status === '全部' || safe(val(r,'状态')) === ui.status;
       var okC = ui.category === '全部' || safe(val(r,'编号')).indexOf(ui.category) === 0;
-      var hay = (safe(val(r,'标题')) + ' ' + safe(val(r,'编号')) + ' ' + safe(val(r,'报告人')) + ' ' + safe(val(r,'详细描述'))).toLowerCase();
-      return okS && okC && (!q || hay.indexOf(q) >= 0);
+      var okT = ui.site === '全部' || siteOf(r) === ui.site;
+      var hay = (safe(val(r,'标题')) + ' ' + safe(val(r,'编号')) + ' ' + safe(val(r,'报告人')) + ' ' + safe(val(r,'详细描述')) + ' ' + siteOf(r)).toLowerCase();
+      return okS && okC && okT && (!q || hay.indexOf(q) >= 0);
     });
     out.sort(function(a,b){
       if (ui.sort === 'votes') return num(val(b,'票数')) - num(val(a,'票数'));
@@ -341,6 +354,7 @@
     main.appendChild(h('span','ttitle', val(r,'标题')));
     var meta = h('span','tmeta');
     meta.appendChild(h('span','mono', val(r,'编号')));
+    meta.appendChild(h('span','pill site-pill', siteOf(r)));
     meta.appendChild(h('span','pill st-' + st, st));
     meta.appendChild(h('span','', fmtDate(val(r,'提交时间'))));
     meta.appendChild(h('span','', '👁 ' + num(val(r,'浏览量'))));
@@ -483,6 +497,7 @@
     var c = catOf(safe(val(r,'编号')).slice(0,3));
     var st = safe(val(r,'状态')) || '待审核';
     setText($('crumbId'), val(r,'编号'));
+    setText($('dSite'), '反馈对象：' + siteOf(r));
     var ds = $('dStatus'); ds.textContent = c.code + ' ' + c.name + ' · ' + st; ds.className = 'pill st-' + st;
     var dp = $('dPri'); dp.textContent = '优先级 ' + val(r,'优先级'); dp.className = 'pill pri-' + safe(val(r,'优先级'));
     setText($('dId'), val(r,'编号'));
@@ -660,6 +675,7 @@
     var card = h('div','rev');
     var head = h('div','rev-head');
     head.appendChild(h('span','mono', val(r,'编号')));
+    head.appendChild(h('span','pill site-pill', siteOf(r)));
     head.appendChild(h('span','pill st-' + st, st));
     head.appendChild(h('span','pill pri-' + safe(val(r,'优先级')), val(r,'优先级')));
     head.appendChild(h('span','tiny', '报告人：' + safe(val(r,'报告人')) + ' · ' + fmtDate(val(r,'提交时间'))));
@@ -843,6 +859,15 @@
     });
   }
   function selectedCat(){ return $('submitForm').getAttribute('data-cat') || 'AVE'; }
+  function selectedSite(){ return $('submitForm').getAttribute('data-site') || SITES[0]; }
+  function applySitePick(site){
+    var form = $('submitForm');
+    if (SITES.indexOf(site) < 0) site = SITES[0];
+    form.setAttribute('data-site', site);
+    Array.prototype.forEach.call(document.querySelectorAll('#sitePick .siteopt'), function(b){
+      b.classList.toggle('on', b.getAttribute('data-site') === site);
+    });
+  }
   function nextSeq(code){
     var d = new Date();
     var prefix = code + String(d.getFullYear()).slice(2) + '-' + (d.getMonth()+1) + '-' + d.getDate();
@@ -867,7 +892,7 @@
           var el = form.querySelector('[name="'+n+'"]');
           if (el) d[n] = el.value;
         });
-        d.cat = selectedCat(); d.public = $('isPublic').checked;
+        d.cat = selectedCat(); d.site = selectedSite(); d.public = $('isPublic').checked;
         localStorage.setItem('xpax_feedback_draft', JSON.stringify(d));
       } catch (err) { /* ignore storage error */ }
       draftTimer = null;
@@ -888,6 +913,7 @@
           if (x.getAttribute('data-code') === d.cat) x.classList.add('on');
         });
       }
+      if (d.site) applySitePick(d.site);
       if (typeof d.public === 'boolean') $('isPublic').checked = d.public;
       updateIdPreview();
     } catch (err) { /* ignore malformed draft */ }
@@ -896,6 +922,7 @@
   function initForm(){
     var form = $('submitForm');
     form.setAttribute('data-cat','AVE');
+    applySitePick(SITES[0]);
     Array.prototype.forEach.call(form.querySelectorAll('input,textarea,select'), function(el){
       el.addEventListener('input', saveDraft);
       el.addEventListener('change', saveDraft);
@@ -913,6 +940,7 @@
       btn.disabled = true; btn.textContent = '提交中...';
       var payload = {
         '标题': title,
+        '站点': selectedSite(),
         '分类': catOf(code).code + ' ' + catOf(code).name,
         '优先级': form.querySelector('[name="priority"]').value,
         '详细描述': desc,
@@ -928,6 +956,7 @@
           clearDraft(); form.reset();
           btn.disabled = false; btn.textContent = '提交反馈';
           form.setAttribute('data-cat','AVE');
+          applySitePick(SITES[0]);
           Array.prototype.forEach.call($('catPick').children, function(x){ x.classList.remove('on'); });
           if ($('catPick').children[0]) $('catPick').children[0].classList.add('on');
           loadData().then(function(){ go('reports'); });
@@ -997,6 +1026,13 @@
       ui.query = e.target.value.trim();
       renderList();
       if (ui.view !== 'reports' && ui.query) go('reports');
+    });
+    if ($('siteFilter')) $('siteFilter').addEventListener('change', function(e){ ui.site = e.target.value; renderList(); });
+    Array.prototype.forEach.call(document.querySelectorAll('#sitePick .siteopt'), function(b){
+      b.addEventListener('click', function(){
+        applySitePick(b.getAttribute('data-site'));
+        saveDraft();
+      });
     });
     $('catFilter').addEventListener('change', function(e){ ui.category = e.target.value; renderList(); });
     $('sortSelect').addEventListener('change', function(e){ ui.sort = e.target.value; renderList(); });

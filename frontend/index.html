@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F2F4F8">
     <meta name="msvalidate.01" content="A8EDDB91C2BAB2822EC4B0137A808595">
-<meta name="description" content="XPAX 反馈站 —— Nyanlight 知识星域的问题反馈与漏洞追踪平台">
+<meta name="description" content="XPAX 反馈站 —— 小海的博客与 Nyanlight 知识星域的问题反馈与漏洞追踪平台">
 <link rel="canonical" href="https://xpax.onrender.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="XPAX 反馈站">
 <meta property="og:title" content="XPAX 反馈站 · 问题反馈与漏洞追踪">
-<meta property="og:description" content="XPAX 反馈站 —— Nyanlight 知识星域的问题反馈与漏洞追踪平台">
+<meta property="og:description" content="XPAX 反馈站 —— 小海的博客与 Nyanlight 知识星域的问题反馈与漏洞追踪平台">
 <meta property="og:url" content="https://xpax.onrender.com/">
 <title>XPAX 反馈站 · 问题反馈与漏洞追踪</title>
 <style>
@@ -300,6 +300,14 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
 .idpreview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--blue-tint);border-radius:20px;padding:14px 18px;margin-bottom:18px;font-size:13px;font-weight:700;color:var(--blue)}
 .idpreview code{font-size:19px;font-weight:850;letter-spacing:.02em}
 .catpick{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:18px}
+.sitepick{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.siteopt{flex:1;min-width:170px;text-align:left;padding:12px 16px;border-radius:18px;background:var(--card-2);border:1.5px solid transparent;transition:all .2s var(--ease)}
+.siteopt:hover{transform:translateY(-2px)}
+.siteopt b{display:block;font-size:14px}
+.siteopt small{color:var(--text-3);font-size:11.5px}
+.siteopt.on{border-color:var(--blue);background:var(--blue-tint)}
+.siteopt.on b{color:var(--blue)}
+.pill.site-pill{background:var(--purple-tint);color:var(--purple)}
 .catopt{
   display:flex;gap:11px;align-items:center;text-align:left;padding:12px 13px;border-radius:20px;
   background:var(--card-2);border:1.5px solid transparent;transition:all .22s var(--ease);
@@ -482,7 +490,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
   <div class="hero-card">
     <span class="hero-badge">XPAX · FEEDBACK STATION</span>
     <h1>XPAX 反馈站</h1>
-    <p>Nyanlight 知识星域的问题反馈与漏洞追踪平台。GitHub 一键登录后提交，管理员审核并告知是否修复。</p>
+    <p>小海的博客与 Nyanlight 知识星域的问题反馈与漏洞追踪平台。GitHub 一键登录后提交，管理员审核并告知是否修复。</p>
     <div class="hero-actions">
       <button class="btn btn-light" data-go="submit">提交反馈</button>
       <button class="btn btn-ghost-light" data-go="reports">浏览工单</button>
@@ -521,6 +529,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
   </div>
   <div class="chip-scroll" id="statusChips"></div>
   <div class="filter-row">
+    <select id="siteFilter"></select>
     <select id="catFilter"></select>
     <select id="sortSelect"><option value="new">最新提交</option><option value="votes">票数最高</option><option value="old">最早提交</option></select>
   </div>
@@ -532,6 +541,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
   <div class="crumb"><button data-go="reports">工单</button><span>/</span><b id="crumbId">—</b></div>
   <article class="detail-card">
     <div class="badge-row">
+      <span class="pill site-pill" id="dSite">—</span>
       <span class="pill" id="dStatus">—</span>
       <span class="pill" id="dPri">—</span>
       <span class="mono" id="dId">—</span>
@@ -590,6 +600,11 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
     <div class="card">
       <div class="idpreview"><span>你的工单编号预览</span><code id="idPreview">AVE27-1-1</code><span class="tiny">同日同类多条会自动追加序号</span></div>
       <form id="submitForm">
+        <label class="field" style="margin-bottom:8px"><span>反馈对象 *</span></label>
+        <div class="sitepick" id="sitePick">
+          <button type="button" class="siteopt on" data-site="小海的博客"><b>小海的博客</b><small>xiaohaiblog.dpdns.org</small></button>
+          <button type="button" class="siteopt" data-site="Nyanlight 知识星域"><b>Nyanlight 知识星域</b><small>nyanlight.qd.je</small></button>
+        </div>
         <label class="field" style="margin-bottom:8px"><span>选择分类 *</span></label>
         <div class="catpick" id="catPick"></div>
         <div class="form-grid">
@@ -643,6 +658,9 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
       </tbody>
     </table>
 
+    <h3 style="font-size:15.5px;margin:18px 0 6px">反馈对象</h3>
+    <p>提交反馈时必须选择「反馈对象」，分为两个站点：<strong>小海的博客</strong>（xiaohaiblog.dpdns.org）与 <strong>Nyanlight 知识星域</strong>（nyanlight.qd.je）。工单列表会显示所属站点并可按站点筛选，详情页顶部同样标注。</p>
+
     <h2>二、编号规则</h2>
     <p>编号结构：<code>[类别]VE[年两位]-[月]-[日]</code>，同日同类多条时追加 <code>-2</code>、<code>-3</code>……序号。</p>
     <ul>
@@ -675,7 +693,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
 
     <h2>五、提交规范</h2>
     <ul>
-      <li>必填：分类、标题、详细描述；报告人昵称与头像自动取自当前登录账号</li>
+      <li>必填：反馈对象、分类、标题、详细描述；报告人昵称与头像自动取自当前登录账号</li>
       <li>强烈建议：复现步骤、期望/实际结果、环境信息（版本 / 浏览器 / 设备）</li>
       <li>一段描述只对应一个问题；不同问题请分别提交</li>
       <li>截图与日志请先脱敏，移除令牌、手机号等敏感信息</li>
