@@ -35,7 +35,7 @@
 ### GitHub OAuth 配置
 
 1. 打开 [GitHub Developer settings → New OAuth App](https://github.com/settings/applications/new)。
-2. 填写：Application name 随意；Homepage URL `https://nyanlight-feedback.onrender.com`；Authorization callback URL `https://nyanlight-feedback.onrender.com/api/auth/github/callback`，创建后生成 Client secret。
+2. 填写：Application name 随意；Homepage URL `https://xpax.onrender.com`；Authorization callback URL `https://xpax.onrender.com/api/auth/github/callback`，创建后生成 Client secret。
 3. 在 Render 环境变量填入 `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET`，重新部署即可启用 GitHub 一键登录与管理员绑定 GitHub。
 
 ## 快速开始

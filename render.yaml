@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: nyanlight-feedback
+    name: xpax
     runtime: node
     plan: free
     buildCommand: npm install
