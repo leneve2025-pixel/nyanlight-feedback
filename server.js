@@ -46,6 +46,39 @@ const GITHUB_REPO = process.env.GITHUB_REPO || ''; // owner/repo
 const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
 const GITHUB_DATA_PATH = process.env.GITHUB_DATA_PATH || 'data/db.json';
 const USE_GITHUB = Boolean(GITHUB_TOKEN && GITHUB_REPO);
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'nyanlight-admin-2027';
+
+/* ------------------------------------------------------------------ */
+/* Admin session (password → signed cookie)                            */
+/* ------------------------------------------------------------------ */
+
+const ADMIN_COOKIE = 'fb_admin';
+function adminToken() {
+  return crypto.createHmac('sha256', ADMIN_PASSWORD).update('nyanlight-feedback-admin-v1').digest('hex');
+}
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || '').split(';').forEach(part => {
+    const i = part.indexOf('=');
+    if (i > 0) {
+      try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+      catch (e) { /* ignore malformed cookie */ }
+    }
+  });
+  return out;
+}
+function isAdminAuthed(req) {
+  const token = parseCookies(req)[ADMIN_COOKIE];
+  return Boolean(token) && token === adminToken();
+}
+function adminCookieHeader(clear) {
+  return ADMIN_COOKIE + '=' + (clear ? '' : adminToken()) + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + (clear ? 0 : 7 * 24 * 3600);
+}
+function passwordMatches(input) {
+  const a = Buffer.from(String(input || ''));
+  const b = Buffer.from(ADMIN_PASSWORD);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 const CAT_CODES = ['AVE', 'BVE', 'CVE', 'DVE', 'EVE', 'FVE', 'GVE'];
 const CAT_NAMES = {
@@ -379,7 +412,20 @@ function serveStatic(req, res, pathname) {
 
 async function handleApi(req, res, pathname) {
   try {
-    const isAdmin = String(req.headers['x-role'] || 'user').toLowerCase() === 'admin';
+    const isAdmin = isAdminAuthed(req);
+    if (req.method === 'POST' && pathname === '/api/admin/login') {
+      const body = await readBody(req);
+      if (!passwordMatches(body.password)) return sendJson(res, 401, { error: '管理员密码错误' });
+      res.setHeader('Set-Cookie', adminCookieHeader(false));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && pathname === '/api/admin/logout') {
+      res.setHeader('Set-Cookie', adminCookieHeader(true));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && pathname === '/api/admin/status') {
+      return sendJson(res, 200, { admin: isAdmin });
+    }
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, { ok: true, storage: USE_GITHUB ? 'github' : 'local', time: nowIso() });
     }
@@ -408,7 +454,7 @@ async function handleApi(req, res, pathname) {
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
       if (body && body.set && typeof body.set === 'object' && Object.keys(body.set).length > 0 && !isAdmin) {
-        return sendJson(res, 403, { error: '需要管理员权限才能修改工单状态' });
+        return sendJson(res, 403, { error: '需要管理员登录才能修改工单状态' });
       }
       const report = await mutator((db) => patchReport(db, id, body));
       return sendJson(res, 200, { report });
