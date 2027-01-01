@@ -296,7 +296,7 @@
       card.type = 'button';
       card.appendChild(h('span','ci', c.glyph));
       var body = h('div','cbody');
-      body.appendChild(h('div','ccode', c.code + 'VE'));
+      body.appendChild(h('div','ccode', c.code));
       body.appendChild(h('h3','', c.name));
       body.appendChild(h('p','', c.desc));
       card.appendChild(body);
