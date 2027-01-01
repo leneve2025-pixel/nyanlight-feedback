@@ -17,6 +17,8 @@
   var reports = [], comments = [];
   var auth = null;          // {role, id, nickname, avatar, username?}
   var githubEnabled = false;
+  var microsoftEnabled = false;
+  var userMode = 'login';
   var invites = [];
   var monitorData = null;
 
@@ -112,6 +114,7 @@
       comments = data.comments || [];
       auth = data.auth || null;
       githubEnabled = Boolean(data.githubEnabled);
+      microsoftEnabled = Boolean(data.microsoftEnabled);
       applyStats(data.stats || {});
       renderStates();
     }).catch(function(err){
@@ -183,21 +186,48 @@
   }
   function closeAuth(){ $('authModal').classList.add('hidden'); }
   function syncQqUi(){
-    var cu = $('ghUserBtn'), ca = $('ghAdminBtn'), box = $('userLocalBox');
-    if (githubEnabled) {
-      if (cu) cu.classList.remove('hidden');
-      if (ca) ca.classList.remove('hidden');
-      if (box) box.classList.add('hidden');
-    } else {
-      if (cu) cu.classList.add('hidden');
-      if (ca) ca.classList.add('hidden');
-      if (box) box.classList.remove('hidden');
-    }
+    var cu = $('ghUserBtn'), ca = $('ghAdminBtn'), ms = $('msUserBtn'), box = $('userLocalBox');
+    if (cu) cu.classList.toggle('hidden', !githubEnabled);
+    if (ca) ca.classList.toggle('hidden', !githubEnabled);
+    if (ms) ms.classList.toggle('hidden', !microsoftEnabled);
+    if (box) box.classList.toggle('hidden', githubEnabled || microsoftEnabled);
+  }
+  function setUserMode(mode){
+    userMode = mode === 'register' ? 'register' : 'login';
+    var reg = userMode === 'register';
+    if ($('userTabLogin')) $('userTabLogin').classList.toggle('on', !reg);
+    if ($('userTabRegister')) $('userTabRegister').classList.toggle('on', reg);
+    if ($('userNickWrap')) $('userNickWrap').classList.toggle('hidden', !reg);
+    if ($('userAccBtn')) $('userAccBtn').textContent = reg ? '注册并登录' : '登录';
+    if ($('userAccPwd')) $('userAccPwd').setAttribute('autocomplete', reg ? 'new-password' : 'current-password');
+    setText($('userMsg'), '');
+  }
+  function doUserAuth(){
+    var username = $('userAccName').value.trim();
+    var pwd = $('userAccPwd').value;
+    var nick = $('userAccNick') ? $('userAccNick').value.trim() : '';
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) { setText($('userMsg'), '用户名需为 3-20 位字母、数字或下划线'); return; }
+    if (pwd.length < 6 || pwd.length > 64) { setText($('userMsg'), '密码长度需为 6-64 位'); return; }
+    var btn = $('userAccBtn'); if (btn.disabled) return;
+    var reg = userMode === 'register';
+    btn.disabled = true; btn.textContent = reg ? '注册中...' : '登录中...';
+    var path = reg ? '/api/auth/register' : '/api/auth/login';
+    var body = reg ? {username: username, password: pwd, nickname: nick} : {username: username, password: pwd};
+    api(path, {method:'POST', body: body}).then(function(){
+      btn.disabled = false; setUserMode(userMode);
+      closeAuth(); toast(reg ? '注册成功，已登录' : '登录成功');
+      $('userAccPwd').value = '';
+      loadData().then(function(){ if (ui.view === 'submit') renderSubmitGate(); });
+    }).catch(function(err){
+      btn.disabled = false; btn.textContent = reg ? '注册并登录' : '登录';
+      setText($('userMsg'), err.message || '操作失败');
+    });
   }
   function openMe(){
     if (!auth) { openAuth('choose'); return; }
     setText($('meName'), auth.nickname);
-    setText($('meRole'), auth.role === 'admin' ? ('管理员 · @' + (auth.username || 'admin')) : 'USER · GitHub 账号');
+    var providerLabel = auth.provider === 'github' ? 'GitHub 账号' : (auth.provider === 'microsoft' ? 'Microsoft 账号' : ('用户名 @' + (auth.username || auth.nickname || 'local')));
+    setText($('meRole'), auth.role === 'admin' ? ('管理员 · @' + (auth.username || 'admin')) : ('USER · ' + providerLabel));
     paintAvatar($('meAvatar'), auth.nickname, auth.avatar);
     $('meAdminBtn').classList.toggle('hidden', auth.role !== 'admin');
     $('meBindBtn').classList.toggle('hidden', auth.role !== 'admin');
@@ -986,6 +1016,10 @@
     $('backFromRegister').addEventListener('click', function(){ showPanel('admin'); });
     $('toRegisterBtn').addEventListener('click', function(){ showPanel('register'); });
     $('localLoginBtn').addEventListener('click', doLocalLogin);
+    if ($('userTabLogin')) $('userTabLogin').addEventListener('click', function(){ setUserMode('login'); });
+    if ($('userTabRegister')) $('userTabRegister').addEventListener('click', function(){ setUserMode('register'); });
+    if ($('userAccBtn')) $('userAccBtn').addEventListener('click', doUserAuth);
+    if ($('userAccPwd')) $('userAccPwd').addEventListener('keydown', function(e){ if (e.key === 'Enter') doUserAuth(); });
     $('adminLoginBtn').addEventListener('click', doAdminLogin);
     $('adminPwd').addEventListener('keydown', function(e){ if (e.key === 'Enter') doAdminLogin(); });
     $('regBtn').addEventListener('click', doRegister);
@@ -1108,19 +1142,21 @@
     try {
       var params = new URLSearchParams(location.search);
       var gh = params.get('gh');
+      var ms = params.get('ms');
       var err = params.get('autherr');
       var msgs = {
-        not_configured:'服务端尚未配置 GitHub 登录（GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET）',
-        state:'GitHub 授权状态失效，请重试', state_expired:'GitHub 授权已过期，请重试',
-        nocode:'GitHub 授权已取消', not_bound:'该 GitHub 账号尚未绑定管理员',
-        exchange:'GitHub 授权失败，请重试', admin_required:'请先登录管理员后再绑定 GitHub',
+        not_configured:'服务端尚未配置该登录方式（需要对应的 OAuth 环境变量）',
+        state:'授权状态失效，请重试', state_expired:'授权已过期，请重试',
+        nocode:'授权已取消', not_bound:'该 GitHub 账号尚未绑定管理员',
+        exchange:'授权失败，请重试', admin_required:'请先登录管理员后再绑定 GitHub',
         session:'登录状态失效，请重新登录'
       };
       if (gh === 'user') toast('GitHub 登录成功');
       else if (gh === 'admin') toast('管理员 GitHub 登录成功');
       else if (gh === 'bound') toast('GitHub 绑定成功');
-      else if (err) toast('GitHub 登录失败：' + (msgs[err] || err));
-      if (gh || err) {
+      else if (ms === 'user') toast('Microsoft 登录成功');
+      else if (err) toast('登录失败：' + (msgs[err] || err));
+      if (gh || ms || err) {
         try { history.replaceState(null, '', location.pathname + (location.hash || '#/home')); } catch (e) {}
       }
     } catch (e) { /* ignore */ }

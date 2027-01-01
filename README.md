@@ -33,6 +33,19 @@
 | `MONITOR_TARGETS` | 状态监控目标，格式 `名称=URL,名称=URL`；留空用默认 4 个站点 |
 | `MONITOR_INTERVAL_SEC` | 监控间隔秒数，默认 60 |
 
+### USER 登录方式
+
+- **GitHub 一键登录**（`/api/auth/github/start?intent=user`）
+- **Microsoft 一键登录**（`/api/auth/microsoft/start?intent=user`，Microsoft 身份平台 v2.0 + Graph，自动采集显示名与头像）
+- **用户名密码注册 / 登录**：`POST /api/auth/register`、`POST /api/auth/login`
+
+### Microsoft OAuth 配置
+
+1. 打开 [Microsoft Entra 管理中心 → 应用注册 → 新注册](https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/CreateApplicationBlade)。
+2. 受支持的账户类型选「任何组织目录中的账户和个人 Microsoft 账户」；重定向 URI 平台选 Web，填 `https://xpax.onrender.com/api/auth/microsoft/callback`。
+3. 在「证书和密码」新建客户端密码，复制「值」。
+4. 在 Render 环境变量填入 `MICROSOFT_CLIENT_ID`（应用程序(客户端) ID）、`MICROSOFT_CLIENT_SECRET`（密码值），可选 `MICROSOFT_TENANT`（默认 `common`），重新部署即可。
+
 ### GitHub OAuth 配置
 
 1. 打开 [GitHub Developer settings → New OAuth App](https://github.com/settings/applications/new)。

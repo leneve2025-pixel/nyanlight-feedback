@@ -67,6 +67,14 @@ const GH_REDIRECT_URI = process.env.GITHUB_OAUTH_REDIRECT_URI ||
   ((process.env.RENDER_EXTERNAL_URL || ('http://localhost:' + PORT)).replace(/\/$/, '') + '/api/auth/github/callback');
 const GH_ENABLED = Boolean(GH_CLIENT_ID && GH_CLIENT_SECRET);
 
+/* Microsoft OAuth 配置（Microsoft 身份平台 v2.0 / Entra ID，支持个人与工作账号） */
+const MS_CLIENT_ID = process.env.MICROSOFT_CLIENT_ID || process.env.MS_CLIENT_ID || '';
+const MS_CLIENT_SECRET = process.env.MICROSOFT_CLIENT_SECRET || process.env.MS_CLIENT_SECRET || '';
+const MS_TENANT = process.env.MICROSOFT_TENANT || process.env.MS_TENANT || 'common';
+const MS_REDIRECT_URI = process.env.MICROSOFT_OAUTH_REDIRECT_URI ||
+  ((process.env.RENDER_EXTERNAL_URL || ('http://localhost:' + PORT)).replace(/\/$/, '') + '/api/auth/microsoft/callback');
+const MS_ENABLED = Boolean(MS_CLIENT_ID && MS_CLIENT_SECRET);
+
 /* ------------------------------------------------------------------ */
 /* Crypto helpers                                                      */
 /* ------------------------------------------------------------------ */
@@ -130,7 +138,19 @@ function sessionInfo(s) {
   if (s.r === 'admin') {
     return { role: 'admin', id: s.id, username: s.u || 'admin', nickname: s.n || s.u || '管理员', avatar: s.av || '' };
   }
-  return { role: 'user', id: s.id, nickname: s.n || '星友', avatar: s.av || '' };
+  return {
+    role: 'user', id: s.id, nickname: s.n || '星友', avatar: s.av || '',
+    username: s.u || '', provider: s.p || ''
+  };
+}
+
+/* USER 会话（provider: local / github / microsoft） */
+function userSession(user) {
+  return {
+    r: 'user', id: user._id, n: user.nickname || '星友', av: user.avatar || '',
+    u: user.username || '', p: user.provider || 'local',
+    exp: Date.now() + SESSION_TTL_MS
+  };
 }
 
 function safeEqual(a, b) {
@@ -599,6 +619,160 @@ async function githubUserInfo(accessToken) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Microsoft OAuth（Microsoft 身份平台 v2.0 + Microsoft Graph）           */
+/* ------------------------------------------------------------------ */
+
+function microsoftAuthorizeUrl(state) {
+  const params = new URLSearchParams({
+    client_id: MS_CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: MS_REDIRECT_URI,
+    response_mode: 'query',
+    scope: 'openid profile email User.Read',
+    state
+  });
+  return 'https://login.microsoftonline.com/' + encodeURIComponent(MS_TENANT) + '/oauth2/v2.0/authorize?' + params.toString();
+}
+
+async function microsoftExchangeCode(code) {
+  const body = new URLSearchParams({
+    client_id: MS_CLIENT_ID,
+    client_secret: MS_CLIENT_SECRET,
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: MS_REDIRECT_URI,
+    scope: 'openid profile email User.Read'
+  });
+  const res = await fetch('https://login.microsoftonline.com/' + encodeURIComponent(MS_TENANT) + '/oauth2/v2.0/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json' },
+    body: body.toString()
+  });
+  const data = await res.json().catch(() => null);
+  if (!data || !data.access_token) {
+    throw httpError(502, 'Microsoft 授权失败：' + ((data && (data.error_description || data.error)) || '未获取到 access_token'));
+  }
+  return data.access_token;
+}
+
+async function microsoftPhotoDataUrl(accessToken) {
+  try {
+    const res = await fetch('https://graph.microsoft.com/v1.0/me/photo/$value', {
+      headers: { 'Authorization': 'Bearer ' + accessToken }
+    });
+    if (!res.ok) return '';
+    const type = String(res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+    if (!/^image\//.test(type)) return '';
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > 200 * 1024) return '';
+    return 'data:' + type + ';base64,' + buf.toString('base64');
+  } catch (e) {
+    return '';
+  }
+}
+
+async function microsoftUserInfo(accessToken) {
+  const res = await fetch('https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName', {
+    headers: { 'Authorization': 'Bearer ' + accessToken, 'Accept': 'application/json' }
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.id) throw httpError(502, 'Microsoft 用户信息获取失败');
+  const email = str(data.mail || data.userPrincipalName, 120) || '';
+  const displayName = str(data.displayName, 30) || (email ? email.split('@')[0] : '') || 'Microsoft 用户';
+  return {
+    openid: 'ms:' + data.id,
+    login: email || data.id,
+    email,
+    nickname: displayName,
+    photo: await microsoftPhotoDataUrl(accessToken)
+  };
+}
+
+/* 头像接口：/api/users/<id>/avatar 读取 Microsoft Graph 头像（data URL 存于用户记录） */
+function sendUserAvatar(res, user) {
+  const raw = user && typeof user.photo === 'string' ? user.photo : '';
+  const m = /^data:([^;]+);base64,(.+)$/.exec(raw);
+  if (!m) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return; }
+  const buf = Buffer.from(m[2], 'base64');
+  res.writeHead(200, { 'Content-Type': m[1], 'Cache-Control': 'public, max-age=86400', 'Content-Length': buf.length });
+  res.end(buf);
+}
+
+async function handleMicrosoftCallback(req, res, url) {
+  const q = url.searchParams;
+  const back = '/?autherr=';
+  if (q.get('error')) return redirect(res, back + encodeURIComponent(q.get('error') || 'denied'));
+  const state = verifyToken(q.get('state'), 'oauthstate:');
+  if (!state) return redirect(res, back + 'state');
+  if (state.exp && Date.now() > state.exp) return redirect(res, back + 'state_expired');
+  const code = q.get('code');
+  if (!code) return redirect(res, back + 'nocode');
+  try {
+    const token = await microsoftExchangeCode(code);
+    const info = await microsoftUserInfo(token);
+    const user = await mutator((db) => {
+      let u = db.users.find(x => x.openid === info.openid);
+      if (!u) {
+        u = {
+          _id: newId(), openid: info.openid, provider: 'microsoft',
+          login: info.login, email: info.email, nickname: info.nickname,
+          avatar: '', photo: info.photo || '', createdAt: nowIso(), lastLoginAt: nowIso()
+        };
+        db.users.push(u);
+      } else {
+        u.provider = 'microsoft';
+        u.login = info.login;
+        u.email = info.email;
+        u.nickname = info.nickname;
+        if (info.photo) u.photo = info.photo;
+        u.lastLoginAt = nowIso();
+      }
+      u.avatar = u.photo ? ('/api/users/' + u._id + '/avatar') : '';
+      return u;
+    });
+    const session = userSession(user);
+    return redirect(res, '/?ms=user#/home', { 'Set-Cookie': sessionCookieHeader(session) });
+  } catch (err) {
+    console.error('[microsoft-oauth] callback error:', err.message);
+    return redirect(res, back + 'exchange');
+  }
+}
+
+/* 用户名密码注册 USER：用户名唯一、密码 scrypt 存储 */
+function registerLocalUser(db, body) {
+  const username = str(body.username, 20).trim();
+  const password = String(body.password || '');
+  const nickname = str(body.nickname, 20).trim() || username;
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) throw httpError(400, '用户名需为 3-20 位字母、数字或下划线');
+  if (password.length < 6 || password.length > 64) throw httpError(400, '密码长度需为 6-64 位');
+  if (db.users.some(u => u.username && String(u.username).toLowerCase() === username.toLowerCase())) {
+    throw httpError(400, '用户名已被注册');
+  }
+  const user = {
+    _id: newId(),
+    openid: 'local:' + crypto.createHash('sha1').update(username.toLowerCase()).digest('hex').slice(0, 16),
+    provider: 'local',
+    username,
+    saltHash: hashPassword(password),
+    nickname,
+    avatar: '',
+    createdAt: nowIso(),
+    lastLoginAt: nowIso()
+  };
+  db.users.push(user);
+  return user;
+}
+
+function authenticateLocalUser(db, body) {
+  const username = str(body.username, 20).trim();
+  const password = String(body.password || '');
+  if (!username || !password) throw httpError(400, '请输入用户名和密码');
+  const user = db.users.find(u => u.provider !== 'github' && u.provider !== 'microsoft' && u.username && String(u.username).toLowerCase() === username.toLowerCase());
+  if (!user || !verifyPassword(password, user.saltHash)) throw httpError(401, '用户名或密码错误');
+  return user;
+}
+
+/* ------------------------------------------------------------------ */
 /* Site monitor (每 60 秒 ping 一次)                                    */
 /* ------------------------------------------------------------------ */
 
@@ -815,6 +989,7 @@ async function handleGithubCallback(req, res, url) {
         u = { _id: newId(), openid: info.openid, provider: 'github', login: info.login, nickname: info.nickname, avatar: info.avatar, createdAt: nowIso(), lastLoginAt: nowIso() };
         db.users.push(u);
       } else {
+        u.provider = 'github';
         u.login = info.login;
         u.nickname = info.nickname;
         u.avatar = info.avatar;
@@ -822,7 +997,7 @@ async function handleGithubCallback(req, res, url) {
       }
       return u;
     });
-    const session = { r: 'user', id: user._id, n: user.nickname, av: user.avatar, exp: Date.now() + SESSION_TTL_MS };
+    const session = userSession(user);
     return redirect(res, '/?gh=user#/home', { 'Set-Cookie': sessionCookieHeader(session) });
   } catch (err) {
     console.error('[github-oauth] callback error:', err.message);
@@ -844,12 +1019,12 @@ async function handleApi(req, res, pathname, url) {
       return sendJson(res, 200, statusSnapshot());
     }
     if (method === 'GET' && pathname === '/api/oauth/config') {
-      return sendJson(res, 200, { provider: 'github', enabled: GH_ENABLED });
+      return sendJson(res, 200, { provider: 'github', enabled: GH_ENABLED, githubEnabled: GH_ENABLED, microsoftEnabled: MS_ENABLED });
     }
 
     /* ---------------- auth ---------------- */
     if (method === 'GET' && pathname === '/api/auth/me') {
-      return sendJson(res, 200, { auth: sessionInfo(session), githubEnabled: GH_ENABLED });
+      return sendJson(res, 200, { auth: sessionInfo(session), githubEnabled: GH_ENABLED, microsoftEnabled: MS_ENABLED });
     }
     if (method === 'GET' && pathname === '/api/bootstrap') {
       const db = await readDb();
@@ -858,7 +1033,8 @@ async function handleApi(req, res, pathname, url) {
         comments: db.comments,
         stats: statsOf(db),
         auth: sessionInfo(session),
-        githubEnabled: GH_ENABLED
+        githubEnabled: GH_ENABLED,
+        microsoftEnabled: MS_ENABLED
       });
     }
     if (method === 'GET' && pathname === '/api/reports') {
@@ -890,9 +1066,47 @@ async function handleApi(req, res, pathname, url) {
         }
         return u;
       });
-      const s = { r: 'user', id: user._id, n: user.nickname, av: user.avatar || '', exp: Date.now() + SESSION_TTL_MS };
+      const s = userSession(user);
       res.setHeader('Set-Cookie', sessionCookieHeader(s));
       return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+
+    /* 用户名密码注册 / 登录 USER */
+    if (method === 'POST' && pathname === '/api/auth/register') {
+      const body = await readBody(req);
+      const user = await mutator((db) => registerLocalUser(db, body));
+      const s = userSession(user);
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 201, { ok: true, auth: sessionInfo(s) });
+    }
+    if (method === 'POST' && pathname === '/api/auth/login') {
+      const body = await readBody(req);
+      const db = await readDb();
+      const user = authenticateLocalUser(db, body);
+      const user2 = await mutator((d) => {
+        const rec = d.users.find(u => u._id === user._id);
+        if (rec) { rec.lastLoginAt = nowIso(); return rec; }
+        return user;
+      });
+      const s = userSession(user2);
+      res.setHeader('Set-Cookie', sessionCookieHeader(s));
+      return sendJson(res, 200, { ok: true, auth: sessionInfo(s) });
+    }
+    let avatarMatch = pathname.match(/^\/api\/users\/([^/]+)\/avatar$/);
+    if (method === 'GET' && avatarMatch) {
+      const db = await readDb();
+      const u = db.users.find(x => x._id === decodeURIComponent(avatarMatch[1]));
+      return sendUserAvatar(res, u);
+    }
+
+    /* Microsoft OAuth 入口 */
+    if (method === 'GET' && pathname === '/api/auth/microsoft/start') {
+      if (!MS_ENABLED) return redirect(res, '/?autherr=not_configured#/home');
+      const payload = { i: 'user', exp: Date.now() + 10 * 60 * 1000 };
+      return redirect(res, microsoftAuthorizeUrl(signToken(payload, 'oauthstate:')));
+    }
+    if (method === 'GET' && pathname === '/api/auth/microsoft/callback') {
+      return await handleMicrosoftCallback(req, res, url);
     }
 
     /* GitHub OAuth 入口 */
@@ -1072,7 +1286,8 @@ let monitorTimer = null;
 server.listen(PORT, () => {
   console.log(`[xpax-feedback] listening on http://localhost:${PORT}`);
   console.log(`[xpax-feedback] storage: ${USE_GITHUB ? `github (${GITHUB_REPO}/${GITHUB_DATA_PATH}@${GITHUB_BRANCH})` : 'local (' + LOCAL_DATA_FILE + ')'}`);
-  console.log(`[xpax-feedback] github oauth: ${GH_ENABLED ? 'enabled' : 'not configured (local nickname login fallback)'}`);
+  console.log(`[xpax-feedback] github oauth: ${GH_ENABLED ? 'enabled' : 'not configured'}`);
+  console.log(`[xpax-feedback] microsoft oauth: ${MS_ENABLED ? 'enabled' : 'not configured'}`);
   setTimeout(() => {
     runMonitor();
     monitorTimer = setInterval(runMonitor, MONITOR_INTERVAL_MS);
