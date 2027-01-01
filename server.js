@@ -43,6 +43,7 @@ const crypto = require('crypto');
 })();
 
 const SITE_NAME = 'XPAX 反馈站';
+const INDEXNOW_KEY = process.env.INDEXNOW_KEY || '8f3c2a6e9b1d4f70a5c8e2d6b9f1a3c7';
 const PORT = Number(process.env.PORT || 3000);
 const PUBLIC_DIR = path.join(__dirname, 'frontend');
 const LOCAL_DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
@@ -1022,6 +1023,33 @@ async function handleApi(req, res, pathname, url) {
   }
 }
 
+function requestOrigin(req) {
+  const h = String(req.headers['x-forwarded-host'] || req.headers.host || 'xpax.onrender.com').split(',')[0].trim();
+  return 'https://' + h;
+}
+
+/* SEO / IndexNow：robots.txt、sitemap.xml、IndexNow 密钥校验文件 */
+function serveSeo(req, res, pathname) {
+  const p = pathname.toLowerCase();
+  if (p === '/robots.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+    res.end('User-agent: *\nAllow: /\n\nSitemap: ' + requestOrigin(req) + '/sitemap.xml\n');
+    return true;
+  }
+  if (p === '/sitemap.xml') {
+    const origin = requestOrigin(req);
+    res.writeHead(200, { 'Content-Type': 'application/xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+    res.end('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>' + origin + '/</loc><changefreq>daily</changefreq><priority>1.0</priority></url>\n</urlset>\n');
+    return true;
+  }
+  if (p === '/' + INDEXNOW_KEY.toLowerCase() + '.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end(INDEXNOW_KEY);
+    return true;
+  }
+  return false;
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const pathname = url.pathname;
@@ -1032,6 +1060,7 @@ const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405); res.end('Method Not Allowed'); return;
   }
+  if (serveSeo(req, res, pathname)) return;
   serveStatic(req, res, pathname);
 });
 
