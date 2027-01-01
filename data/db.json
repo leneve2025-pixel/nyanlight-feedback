@@ -40,8 +40,8 @@
       "createdAt": "2027-01-01T09:38:57.745Z",
       "usedAt": null,
       "usedBy": null,
-      "revoked": false
+      "revoked": true
     }
   ],
-  "updatedAt": "2027-01-01T09:38:57.745Z"
+  "updatedAt": "2027-01-01T09:39:02.218Z"
 }
