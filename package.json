@@ -1,0 +1,19 @@
+{
+  "name": "nyanlight-feedback",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nyanlight 反馈星域 —— 面向 Nyanlight 知识星域的反馈 / 漏洞追踪平台（MD3E 风格，Node.js）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/<your-name>/nyanlight-feedback.git"
+  },
+  "license": "MIT"
+}
