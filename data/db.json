@@ -11,6 +11,17 @@
       "avatar": "https://avatars.githubusercontent.com/u/295029147?v=4",
       "createdAt": "2027-01-01T13:06:53.095Z",
       "lastLoginAt": "2027-01-01T13:06:57.525Z"
+    },
+    {
+      "_id": "br3DWybUEpt3",
+      "openid": "local:e5448e736f0ef45a",
+      "provider": "local",
+      "username": "live810394",
+      "saltHash": "fd035c0858f07b07a2b4757b9f1e1914:3bfa9464052aaa991aff0063e26a4e4fc037be1b7df1d54305aa03f42d67d1a8",
+      "nickname": "上线测试",
+      "avatar": "",
+      "createdAt": "2027-01-01T13:33:16.439Z",
+      "lastLoginAt": "2027-01-01T13:33:16.439Z"
     }
   ],
   "admins": [
@@ -62,5 +73,5 @@
       "revoked": true
     }
   ],
-  "updatedAt": "2027-01-01T13:09:06.684Z"
+  "updatedAt": "2027-01-01T13:33:16.439Z"
 }
