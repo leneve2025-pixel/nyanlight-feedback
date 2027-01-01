@@ -2,7 +2,17 @@
   "reports": [],
   "comments": [],
   "users": [],
-  "admins": [],
+  "admins": [
+    {
+      "_id": "V8XytBPnI7Pq",
+      "username": "admin",
+      "super": true,
+      "createdAt": "2027-01-01T09:10:03.455Z",
+      "qqOpenid": "",
+      "qqNickname": "",
+      "qqAvatar": ""
+    }
+  ],
   "invites": [],
-  "updatedAt": "2027-01-01T09:00:00.000Z"
+  "updatedAt": "2027-01-01T09:10:03.455Z"
 }
