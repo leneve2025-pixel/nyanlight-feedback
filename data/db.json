@@ -33,7 +33,10 @@
       "oauthNickname": "leneve",
       "oauthAvatar": "https://avatars.githubusercontent.com/u/295029147?v=4",
       "createdAt": "2027-01-01T09:27:50.219Z",
-      "createdBy": "admin"
+      "createdBy": "admin",
+      "msId": "ms:dc0f9325281be960",
+      "msEmail": "leneve2025@outlook.com",
+      "msNickname": "海 小"
     }
   ],
   "invites": [
@@ -62,5 +65,5 @@
       "revoked": true
     }
   ],
-  "updatedAt": "2027-01-01T13:33:19.048Z"
+  "updatedAt": "2027-01-01T13:56:20.947Z"
 }
