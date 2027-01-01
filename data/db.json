@@ -33,7 +33,15 @@
       "usedAt": "2027-01-01T09:27:50.219Z",
       "usedBy": "xiaohai",
       "revoked": false
+    },
+    {
+      "code": "84KZO-X286X-VI9WL-2OQLR-8HVJR",
+      "createdBy": "xiaohai",
+      "createdAt": "2027-01-01T09:38:57.745Z",
+      "usedAt": null,
+      "usedBy": null,
+      "revoked": false
     }
   ],
-  "updatedAt": "2027-01-01T09:27:50.219Z"
+  "updatedAt": "2027-01-01T09:38:57.745Z"
 }
