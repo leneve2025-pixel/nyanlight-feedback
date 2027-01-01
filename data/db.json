@@ -17,10 +17,10 @@
       "username": "xiaohai",
       "super": false,
       "saltHash": "f5f09449cb14d2336bee03a9889972b4:79f5de700087a5220a9cd35a8d4bbc1d06601e139cb1c93515ef50023067b548",
-      "oauthId": "",
-      "oauthLogin": "",
-      "oauthNickname": "",
-      "oauthAvatar": "",
+      "oauthId": "gh:295029147",
+      "oauthLogin": "leneve2025-pixel",
+      "oauthNickname": "leneve",
+      "oauthAvatar": "https://avatars.githubusercontent.com/u/295029147?v=4",
       "createdAt": "2027-01-01T09:27:50.219Z",
       "createdBy": "admin"
     }
@@ -51,5 +51,5 @@
       "revoked": false
     }
   ],
-  "updatedAt": "2027-01-01T09:44:50.079Z"
+  "updatedAt": "2027-01-01T09:47:41.320Z"
 }
