@@ -308,6 +308,23 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .bottom-nav{display:none}
 
+/* role switch + moderation */
+.role-switch{display:inline-flex;background:var(--surface-2);border:1px solid var(--line-soft);border-radius:var(--pill);padding:3px;gap:2px}
+.role-switch button{padding:6px 11px;border-radius:var(--pill);font-size:12px;font-weight:750;color:var(--text-3);transition:all .25s var(--spring)}
+.role-switch button.on{background:var(--primary-container);color:var(--primary)}
+.role-switch button[data-role="admin"].on{background:var(--tertiary-container);color:var(--tertiary)}
+body[data-role="user"] .admin-only{display:none!important}
+.verdict{padding:12px 16px;border-radius:16px;font-size:13px;font-weight:650;margin:0 0 16px;background:var(--surface-2);border:1px solid var(--line-soft);color:var(--primary)}
+.verdict.ok{color:var(--success);border-color:rgba(156,230,180,.38)}
+.verdict.no{color:var(--tertiary);border-color:rgba(255,179,159,.38)}
+.rev{background:var(--surface);border:1px solid var(--line-soft);border-radius:24px 24px 10px 24px;padding:18px 20px;margin-bottom:12px}
+.rev-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.rev h4{margin:7px 0 6px;font-size:16px;letter-spacing:-.02em}
+.rev .desc{font-size:13px;color:var(--text-2);white-space:pre-wrap;max-height:84px;overflow:hidden}
+.rev-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;margin-top:12px}
+.rev-actions select{width:auto;min-width:132px}
+.rev-actions textarea{flex:1;min-width:220px;min-height:54px}
+
 @media(max-width:860px){
   .cols{grid-template-columns:1fr}
   .nav{display:none}
@@ -325,6 +342,8 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
   .guide{padding:22px 18px}
   .search{display:none}
   .bar-right .btn-sm{padding:8px 12px;font-size:12px}
+  .bar-right{gap:6px}
+  .role-switch button{padding:6px 8px;font-size:11px}
   .row{grid-template-columns:auto minmax(0,1fr);gap:10px;padding:14px}
   .rside{grid-column:1/-1;justify-content:space-between}
   .bottom-nav{
@@ -348,10 +367,15 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
       <button data-go="home">首页</button>
       <button data-go="reports">工单</button>
       <button data-go="submit">提交反馈</button>
+      <button data-go="review" class="admin-only">审核面板</button>
       <button data-go="guide">反馈机制</button>
     </nav>
     <div class="bar-right">
       <label class="search"><span>⌕</span><input id="searchInput" type="text" placeholder="搜索工单、编号、用户..." autocomplete="off"></label>
+      <div class="role-switch" id="roleSwitch" role="group" aria-label="身份切换">
+        <button data-role="user" class="on">USER</button>
+        <button data-role="admin">管理员</button>
+      </div>
       <button class="btn btn-primary btn-sm" data-go="submit">✎ 写反馈</button>
       <img class="avatar" src="https://workbuddy-space-static.codebuddy.work/image/8lt1NGPGDTfdqYC0XhAK6Y.jpg" width="36" height="36" alt="xiaohai 的头像">
     </div>
@@ -442,14 +466,17 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
         <button class="icon-btn" id="btnShare" title="复制链接">↗</button>
       </div>
     </div>
+    <div class="verdict" id="dVerdict"></div>
     <div class="body" id="dBody"></div>
     <div class="reactions" id="reactions"></div>
     <div class="interact">
       <button class="btn btn-primary btn-sm" id="btnVote">▲ 点赞 <span id="voteNum">0</span></button>
       <button class="btn btn-tonal btn-sm" id="btnFav2">☆ 收藏 <span id="favNum">0</span></button>
-      <select id="statusEdit" style="width:auto;min-width:130px" title="更新状态"></select>
-      <button class="btn btn-outline btn-sm" id="btnFeature">✦ 设为精华</button>
-      <button class="btn btn-outline btn-sm" id="btnPin">⇧ 置顶</button>
+      <span class="admin-only" id="adminTools" style="display:inline-flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <select id="statusEdit" style="width:auto;min-width:130px" title="更新状态"></select>
+        <button class="btn btn-outline btn-sm" id="btnFeature">✦ 设为精华</button>
+        <button class="btn btn-outline btn-sm" id="btnPin">⇧ 置顶</button>
+      </span>
     </div>
     <div class="pager"><button id="prevReport">← 上一篇</button><button class="next" id="nextReport">下一篇 →</button></div>
   </article>
@@ -494,6 +521,22 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
       </div>
     </form>
   </div>
+</section>
+
+<!-- REVIEW -->
+<section class="view hidden" id="view-review">
+  <div class="section-head">
+    <div><div class="eyebrow">Moderation</div><h2>审核面板</h2></div>
+    <p>管理员专用 · 审核工单并告知用户是否修复</p>
+  </div>
+  <div class="panel" style="margin-bottom:18px">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <span class="tiny">待审核筛选</span>
+      <div class="chips" id="reviewChips"></div>
+    </div>
+    <p class="tiny" style="margin:12px 0 0">审核后将自动更新工单状态，并以「官方」身份在评论区发出修复结论通知。</p>
+  </div>
+  <div id="reviewList"></div>
 </section>
 
 <!-- GUIDE -->
@@ -561,7 +604,10 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
       DVE / EVE / FVE / GVE 默认进入<strong>私密披露</strong>流程：修复前不公开利用细节，仅显示脱敏摘要。请在联系方式中留下可达邮箱，维护者会在响应时限内与您确认。公开区禁止发布 PoC、密钥或他人隐私信息。
     </div>
 
-    <h2>七、生命周期</h2>
+    <h2>七、角色与审核面板</h2>
+    <p>页头可切换 <strong>USER</strong> / <strong>管理员</strong> 视图。USER 可提交反馈、投票、收藏、评论；管理员进入「审核面板」后，可按状态筛选工单、选择审核结论（已确认 / 处理中 / 已修复 / 无法复现 / 重复反馈 / 不予处理 / 已关闭）并发送官方通知。工单详情顶部会显示「是否修复」的结论横幅，评论区同步出现带「官方」标识的审核结论。</p>
+
+    <h2>八、生命周期</h2>
     <p>提交 → 审核分级 → 复现确认 → 修复 → 验证 → 关闭归档。关闭满 30 日的工单归档，重要工单可设「精华」或「置顶」以便社区查阅。</p>
     <p class="tiny" style="margin-top:28px">✦ Nyanlight · 让知识连接彼此 · 让星光照亮前行</p>
   </div>
@@ -572,6 +618,7 @@ label.field .hint{font-weight:400;color:var(--text-3);font-size:12px}
   <button data-go="home"><span>⌂</span>首页</button>
   <button data-go="reports"><span>◈</span>工单</button>
   <button data-go="submit"><span>✎</span>提交</button>
+  <button data-go="review" class="admin-only"><span>⚖</span>审核</button>
   <button data-go="guide"><span>✦</span>机制</button>
 </nav>
 <div class="toast" id="toast"></div>

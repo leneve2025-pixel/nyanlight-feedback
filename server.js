@@ -288,7 +288,7 @@ function patchReport(db, id, body) {
   return report;
 }
 
-function addComment(db, reportId, body) {
+function addComment(db, reportId, body, official) {
   const report = db.reports.find((r) => r._id === reportId);
   if (!report) {
     const err = new Error('工单不存在');
@@ -304,9 +304,9 @@ function addComment(db, reportId, body) {
   const comment = {
     _id: newId(),
     '工单编号': report['编号'],
-    '作者': str(body['作者'], 30) || '匿名星友',
+    '作者': str(body['作者'], 30) || (official ? 'Nyanlight 管理员' : '匿名星友'),
     '内容': content,
-    '是否官方': false,
+    '是否官方': Boolean(official),
     '提交时间': nowIso()
   };
   db.comments.push(comment);
@@ -379,6 +379,7 @@ function serveStatic(req, res, pathname) {
 
 async function handleApi(req, res, pathname) {
   try {
+    const isAdmin = String(req.headers['x-role'] || 'user').toLowerCase() === 'admin';
     if (req.method === 'GET' && pathname === '/api/health') {
       return sendJson(res, 200, { ok: true, storage: USE_GITHUB ? 'github' : 'local', time: nowIso() });
     }
@@ -399,13 +400,16 @@ async function handleApi(req, res, pathname) {
     if (req.method === 'POST' && m) {
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
-      const comment = await mutator((db) => addComment(db, id, body));
+      const comment = await mutator((db) => addComment(db, id, body, isAdmin));
       return sendJson(res, 201, { comment });
     }
     m = pathname.match(/^\/api\/reports\/([^/]+)$/);
     if (req.method === 'PATCH' && m) {
       const id = decodeURIComponent(m[1]);
       const body = await readBody(req);
+      if (body && body.set && typeof body.set === 'object' && Object.keys(body.set).length > 0 && !isAdmin) {
+        return sendJson(res, 403, { error: '需要管理员权限才能修改工单状态' });
+      }
       const report = await mutator((db) => patchReport(db, id, body));
       return sendJson(res, 200, { report });
     }

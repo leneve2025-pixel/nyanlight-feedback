@@ -14,7 +14,44 @@
   var PRIORITIES = ['P0','P1','P2','P3'];
   var reports = [], comments = [];
   var ui = {status:'全部', category:'全部', sort:'new', query:'', detailId:'', detailIndex:-1, view:'home'};
+  var reviewFilter = '待审核';
   var draftTimer = null, toastTimer = null;
+
+  function currentRole(){
+    try { return localStorage.getItem('nyan_role') === 'admin' ? 'admin' : 'user'; }
+    catch (e) { return 'user'; }
+  }
+  function isAdmin(){ return currentRole() === 'admin'; }
+  function applyRole(){
+    var role = currentRole();
+    document.body.setAttribute('data-role', role);
+    Array.prototype.forEach.call(document.querySelectorAll('#roleSwitch button'), function(b){
+      b.classList.toggle('on', b.getAttribute('data-role') === role);
+    });
+    if (!isAdmin() && ui.view === 'review') { go('home'); }
+    else if (ui.view === 'review') renderReview();
+    if (ui.view === 'detail') renderDetail();
+  }
+  function verdictOf(st){
+    if (st === '已修复') return {cls:'ok', text:'✔ 审核结论：已修复，感谢你的反馈！'};
+    if (st === '已关闭') return {cls:'ok', text:'✔ 审核结论：已关闭（已验证修复或不再跟进）'};
+    if (st === '无法复现') return {cls:'no', text:'✖ 审核结论：暂无法复现，请补充复现步骤或环境信息'};
+    if (st === '重复反馈') return {cls:'no', text:'✖ 审核结论：重复反馈，已合并至原工单'};
+    if (st === '不予处理') return {cls:'no', text:'✖ 审核结论：不予处理（不符合反馈范围）'};
+    if (st === '处理中') return {cls:'', text:'… 审核结论：处理中，修复后将在此告知'};
+    if (st === '已确认') return {cls:'', text:'… 审核结论：已确认，等待修复'};
+    return {cls:'', text:'… 等待管理员审核'};
+  }
+  function defaultVerdict(status){
+    if (status === '已修复') return '经审核，该问题已修复，感谢你的反馈。';
+    if (status === '已确认') return '你的反馈已确认，我们将尽快安排处理。';
+    if (status === '处理中') return '该问题正在处理中，修复后会在这里同步。';
+    if (status === '已关闭') return '该工单已关闭。';
+    if (status === '无法复现') return '暂时无法复现该问题，请补充复现步骤或环境信息。';
+    if (status === '重复反馈') return '该反馈与已有工单重复，已合并处理。';
+    if (status === '不予处理') return '经评估，该反馈不在处理范围内。';
+    return '经审核，该问题尚未修复，我们会继续跟进。';
+  }
 
   function $(id){ return document.getElementById(id); }
   function h(tag, cls, text){
@@ -49,7 +86,7 @@
   /* ---------- API ---------- */
   function api(path, opts){
     var o = opts || {};
-    var init = { method: o.method || 'GET', headers: {} };
+    var init = { method: o.method || 'GET', headers: { 'X-Role': currentRole() } };
     if (o.body !== undefined) {
       init.headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(o.body);
@@ -123,6 +160,7 @@
   function renderStates(){
     renderCats(); renderChips(); renderHome(); renderList();
     if (ui.view === 'detail') renderDetail();
+    if (ui.view === 'review') renderReview();
   }
   function countByCode(code){
     var n = 0;
@@ -241,6 +279,12 @@
     $('dTitle').textContent = val(r,'标题');
     $('dReporter').firstChild.nodeValue = safe(val(r,'报告人')) + ' ';
     $('dMeta').textContent = c.name + '星球 · ' + fmtDate(val(r,'提交时间')) + ' · ' + num(val(r,'浏览量')) + ' 次阅读 · 约 1 分钟';
+    var dv = $('dVerdict');
+    if (dv) {
+      var vd = verdictOf(st);
+      dv.className = 'verdict' + (vd.cls ? ' ' + vd.cls : '');
+      dv.textContent = vd.text;
+    }
     var body = $('dBody'); body.innerHTML = '';
     var isPublic = val(r,'是否公开') !== false;
     if (!isPublic) {
@@ -327,6 +371,77 @@
         if (data.report) { r['浏览量'] = data.report['浏览量']; $('dMeta').textContent = catOf(safe(val(r,'编号')).slice(0,3)).name + '星球 · ' + fmtDate(val(r,'提交时间')) + ' · ' + num(val(r,'浏览量')) + ' 次阅读 · 约 1 分钟'; }
       })
       .catch(function(err){ console.error('[api] 浏览量更新失败:', err); localStorage.removeItem(k); });
+  }
+
+  /* ---------- moderation panel ---------- */
+  function renderReview(){
+    if (!isAdmin()) return;
+    var chips = $('reviewChips'); if (!chips) return;
+    chips.innerHTML = '';
+    ['待审核','已确认','处理中','已修复','已关闭','全部'].forEach(function(s){
+      var b = h('button','chip-btn' + (reviewFilter === s ? ' on' : ''), s);
+      b.addEventListener('click', function(){ reviewFilter = s; renderReview(); });
+      chips.appendChild(b);
+    });
+    var box = $('reviewList'); box.innerHTML = '';
+    var list = reports.filter(function(r){ return reviewFilter === '全部' || safe(val(r,'状态')) === reviewFilter; });
+    list.sort(function(a,b){
+      var pa = safe(val(a,'状态')) === '待审核' ? 0 : 1;
+      var pb = safe(val(b,'状态')) === '待审核' ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return (new Date(val(b,'提交时间')).getTime() || 0) - (new Date(val(a,'提交时间')).getTime() || 0);
+    });
+    if (!list.length) {
+      var e = h('div','state'); e.appendChild(h('div','big','⚖'));
+      e.appendChild(h('b','', '该状态下暂无工单')); box.appendChild(e); return;
+    }
+    list.forEach(function(r){ box.appendChild(reviewCard(r)); });
+  }
+  function reviewCard(r){
+    var st = safe(val(r,'状态')) || '待审核';
+    var card = h('div','rev');
+    var head = h('div','rev-head');
+    head.appendChild(h('span','rid', val(r,'编号')));
+    head.appendChild(h('span','chip st-' + st, st));
+    head.appendChild(h('span','pri pri-' + safe(val(r,'优先级')), val(r,'优先级')));
+    head.appendChild(h('span','tiny', '报告人：' + safe(val(r,'报告人')) + ' · ' + fmtDate(val(r,'提交时间'))));
+    card.appendChild(head);
+    card.appendChild(h('h4','', val(r,'标题')));
+    card.appendChild(h('div','desc', safe(val(r,'详细描述')).slice(0, 260) + (safe(val(r,'详细描述')).length > 260 ? '…' : '')));
+    var actions = h('div','rev-actions');
+    var sel = h('select');
+    STATUS.forEach(function(s){ var o = h('option','', s); o.value = s; sel.appendChild(o); });
+    sel.value = st;
+    var ta = h('textarea'); ta.maxLength = 300; ta.placeholder = '审核结论通知（将作为官方评论发送给用户）';
+    ta.value = defaultVerdict(st);
+    sel.addEventListener('change', function(){ ta.value = defaultVerdict(sel.value); });
+    var btn = h('button','btn btn-primary btn-sm', '审核并通知');
+    btn.type = 'button';
+    btn.addEventListener('click', function(){
+      if (btn.disabled) return;
+      btn.disabled = true; btn.textContent = '审核中...';
+      var newStatus = sel.value;
+      var verdict = ta.value.trim() || defaultVerdict(newStatus);
+      api('/api/reports/' + encodeURIComponent(r._id), {method:'PATCH', body:{set:{'状态': newStatus}}})
+        .then(function(){
+          return api('/api/reports/' + encodeURIComponent(r._id) + '/comments', {
+            method:'POST',
+            body:{'作者':'Nyanlight 管理员', '内容': verdict}
+          });
+        })
+        .then(function(){
+          toast('已审核并通知：' + newStatus);
+          loadData();
+        })
+        .catch(function(err){
+          console.error('[api] 审核失败:', err);
+          btn.disabled = false; btn.textContent = '审核并通知';
+          toast('审核失败：' + err.message);
+        });
+    });
+    actions.appendChild(sel); actions.appendChild(ta); actions.appendChild(btn);
+    card.appendChild(actions);
+    return card;
   }
 
   /* ---------- submit form ---------- */
@@ -458,6 +573,14 @@
       .catch(function(){ if (on) localStorage.setItem(k,'1'); else localStorage.removeItem(k); renderDetail(); });
   }
   function initInteractions(){
+    Array.prototype.forEach.call(document.querySelectorAll('#roleSwitch button'), function(b){
+      b.addEventListener('click', function(){
+        var role = b.getAttribute('data-role') === 'admin' ? 'admin' : 'user';
+        try { localStorage.setItem('nyan_role', role); } catch (e) {}
+        applyRole();
+        toast(role === 'admin' ? '已切换为管理员视图' : '已切换为 USER 视图');
+      });
+    });
     document.addEventListener('click', function(e){
       var t = e.target.closest ? e.target.closest('[data-go]') : null;
       if (t) { e.preventDefault(); go(t.getAttribute('data-go')); }
@@ -531,9 +654,13 @@
       ui.detailId = decodeURIComponent(parts[1]);
       name = 'detail';
     }
-    if (['home','reports','submit','guide','detail'].indexOf(name) < 0) name = 'home';
+    if (['home','reports','submit','guide','detail','review'].indexOf(name) < 0) name = 'home';
+    if (name === 'review' && !isAdmin()) {
+      name = 'home';
+      if (location.hash !== '#/home') { location.hash = '#/home'; return; }
+    }
     ui.view = name;
-    ['home','reports','submit','guide','detail'].forEach(function(v){
+    ['home','reports','submit','guide','detail','review'].forEach(function(v){
       $('view-' + v).classList.toggle('hidden', v !== name);
     });
     Array.prototype.forEach.call(document.querySelectorAll('[data-go]'), function(b){
@@ -544,8 +671,9 @@
     window.scrollTo(0,0);
     if (name === 'detail') renderDetail();
     if (name === 'reports') renderList();
+    if (name === 'review') renderReview();
   }
 
   window.addEventListener('hashchange', route);
-  initForm(); initInteractions(); renderOptions(); loadData(); route();
+  initForm(); initInteractions(); renderOptions(); loadData(); route(); applyRole();
 })();
