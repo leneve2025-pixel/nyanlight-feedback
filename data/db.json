@@ -1,7 +1,18 @@
 {
   "reports": [],
   "comments": [],
-  "users": [],
+  "users": [
+    {
+      "_id": "HOmyeybPgmNS",
+      "openid": "gh:295029147",
+      "provider": "github",
+      "login": "leneve2025-pixel",
+      "nickname": "leneve",
+      "avatar": "https://avatars.githubusercontent.com/u/295029147?v=4",
+      "createdAt": "2027-01-01T13:06:53.095Z",
+      "lastLoginAt": "2027-01-01T13:06:53.095Z"
+    }
+  ],
   "admins": [
     {
       "_id": "V8XytBPnI7Pq",
@@ -51,5 +62,5 @@
       "revoked": true
     }
   ],
-  "updatedAt": "2027-01-01T09:47:59.655Z"
+  "updatedAt": "2027-01-01T13:06:53.095Z"
 }
