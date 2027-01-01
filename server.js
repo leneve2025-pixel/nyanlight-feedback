@@ -572,15 +572,28 @@ function adminProfile(rec) {
   };
 }
 
-/* 给 USER 会话补充第三方绑定信息（bootstrap / me 用） */
+/* 给会话补充第三方账号绑定信息（bootstrap / me 用）：USER 与管理员通用 */
 function attachUserBindings(info, db) {
-  if (!info || info.role !== 'user') return info;
+  if (!info) return info;
+  if (info.role === 'admin') {
+    const a = db.admins.find(x => x._id === info.id) || {};
+    info.bindings = { github: Boolean(a.oauthId), microsoft: Boolean(a.msId) };
+    info.boundNames = {
+      github: a.oauthNickname || a.oauthLogin || '',
+      microsoft: a.msNickname || a.msEmail || ''
+    };
+    return info;
+  }
+  if (info.role !== 'user') return info;
   const u = db.users.find(x => x._id === info.id);
   if (!u) return info;
   const primary = String(u.openid || '');
-  info.bindings = {
-    github: primary.indexOf('gh:') === 0 || Boolean(u.links && u.links.github && u.links.github.openid),
-    microsoft: primary.indexOf('ms:') === 0 || Boolean(u.links && u.links.microsoft && u.links.microsoft.openid)
+  const gh = (primary.indexOf('gh:') === 0 ? { nickname: u.nickname, login: u.login } : null) || (u.links && u.links.github) || null;
+  const ms = (primary.indexOf('ms:') === 0 ? { nickname: u.nickname, email: u.email } : null) || (u.links && u.links.microsoft) || null;
+  info.bindings = { github: Boolean(gh), microsoft: Boolean(ms) };
+  info.boundNames = {
+    github: gh ? (gh.nickname || gh.login || '已绑定') : '',
+    microsoft: ms ? (ms.nickname || ms.email || '已绑定') : ''
   };
   info.primary = primary.indexOf('gh:') === 0 ? 'github' : (primary.indexOf('ms:') === 0 ? 'microsoft' : 'local');
   return info;

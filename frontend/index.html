@@ -420,6 +420,16 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
 .me-head{display:flex;align-items:center;gap:12px;margin-bottom:14px}
 .me-head b{font-size:17px;font-weight:800;letter-spacing:-.02em}
 .me-head small{display:block;color:var(--text-3);font-size:12px}
+.modal .modal-sub{font-size:13px;color:var(--text-3);margin:0 0 14px}
+.oauth-stack{display:flex;flex-direction:column;gap:10px}
+.auth-divider{display:flex;align-items:center;gap:10px;color:var(--text-3);font-size:12px;font-weight:600;margin:16px 0 12px}
+.auth-divider:before,.auth-divider:after{content:"";flex:1;height:1px;background:var(--line-2)}
+.auth-note{background:var(--amber-tint);color:var(--amber);border-radius:16px;padding:11px 14px;font-size:12.5px;font-weight:600;line-height:1.6;margin-bottom:12px}
+.bind-list{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.bind-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:20px;background:var(--card-2)}
+.bind-main{min-width:0;flex:1}
+.bind-main b{display:block;font-size:14px;font-weight:780}
+.bind-main small{display:block;color:var(--text-3);font-size:12px;margin-top:2px;word-break:break-all}
 .me-actions{display:flex;flex-direction:column;gap:9px}
 .me-actions .btn{width:100%}
 
@@ -709,7 +719,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
     <h3>USER 登录 / 注册</h3>
     <p>点击页头「登录」→「USER 登录」，可用 GitHub 或 Microsoft 一键登录（首次登录自动创建 USER 账号并同步昵称头像），也可以在面板里用<strong>用户名 + 密码注册</strong>站内账号。提交工单、评论、点赞都需要 USER 或管理员登录。</p>
     <h3>管理员登录</h3>
-    <p>管理员使用独立入口（页头「登录」→「管理员登录」），输入用户名和密码。初始超级管理员用户名默认为 <code>admin</code>，密码由服务端环境变量 <code>ADMIN_PASSWORD</code> 指定。管理员可在「管理 → 管理员」中绑定自己的 GitHub，绑定后可在管理员登录窗口用 GitHub 一键进入后台。</p>
+    <p>管理员使用独立入口（页头「登录」→「管理员登录」），输入用户名和密码（也支持已绑定的 GitHub / Microsoft 一键进入后台）。初始超级管理员用户名默认为 <code>admin</code>，密码由服务端环境变量 <code>ADMIN_PASSWORD</code> 指定。登录后点右上角头像打开「我的」面板，可绑定 / 解绑 GitHub、Microsoft 登录方式（USER 与管理员通用）。</p>
 
     <h2>八、管理员与邀请码</h2>
     <ul>
@@ -759,15 +769,15 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
   <div class="modal" role="dialog" aria-modal="true">
     <div id="panelChoose">
       <h3>登录 XPAX 反馈站</h3>
-      <p>选择登录方式：USER 支持 GitHub / Microsoft / 用户名密码；管理员用账号密码。</p>
+      <p class="modal-sub">选择登录身份</p>
       <button class="auth-opt" id="optUser" type="button">
         <span class="ai u">U</span>
-        <span><b>USER 登录 / 注册</b><small>GitHub、Microsoft 一键登录 · 用户名密码注册</small></span>
+        <span><b>USER 登录 / 注册</b><small>GitHub、Microsoft 一键登录 · 用户名密码</small></span>
         <span class="chev">›</span>
       </button>
       <button class="auth-opt" id="optAdmin" type="button">
         <span class="ai a">A</span>
-        <span><b>管理员登录</b><small>账号密码 / 邀请码注册 / 绑定 GitHub</small></span>
+        <span><b>管理员登录</b><small>账号密码 / 邀请码注册 / 第三方登录</small></span>
         <span class="chev">›</span>
       </button>
     </div>
@@ -775,11 +785,14 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
     <div id="panelUser" class="hidden">
       <button class="back-btn" id="backFromUser" type="button">‹ 返回</button>
       <h3>USER 登录 / 注册</h3>
-      <p>使用 GitHub、Microsoft 一键登录，或使用站内用户名密码。</p>
-      <a class="btn btn-primary btn-block" id="ghUserBtn" href="/api/auth/github/start?intent=user">GitHub 一键登录</a>
-      <a class="btn btn-outline btn-block" id="msUserBtn" href="/api/auth/microsoft/start?intent=user" style="margin-top:10px">Microsoft 一键登录</a>
-      <div class="auth-switch" id="userSwitch" style="margin-top:14px">
-        <button type="button" class="on" id="userTabLogin">用户名登录</button>
+      <p class="modal-sub">一键登录会自动创建账号并同步昵称头像</p>
+      <div class="oauth-stack" id="userOauthBox">
+        <a class="btn btn-primary btn-block" id="ghUserBtn" href="/api/auth/github/start?intent=user">GitHub 一键登录</a>
+        <a class="btn btn-outline btn-block" id="msUserBtn" href="/api/auth/microsoft/start?intent=user">Microsoft 一键登录</a>
+      </div>
+      <div class="auth-divider" id="userDivider"><span>或使用用户名密码</span></div>
+      <div class="auth-switch" id="userSwitch">
+        <button type="button" class="on" id="userTabLogin">登录</button>
         <button type="button" id="userTabRegister">注册新账号</button>
       </div>
       <div id="userAccountBox">
@@ -788,8 +801,8 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
         <label class="field"><span>密码（6-64 位）</span><input type="password" id="userAccPwd" maxlength="64" placeholder="输入密码" autocomplete="current-password"></label>
         <button class="btn btn-tonal btn-block" id="userAccBtn" type="button">登录</button>
       </div>
-      <div id="userLocalBox" class="hidden" style="margin-top:12px">
-        <div class="qq-note">GitHub / Microsoft 登录均尚未配置，可先用本地昵称登录体验：</div>
+      <div id="userLocalBox" class="hidden" style="margin-top:4px">
+        <div class="auth-note">GitHub / Microsoft 一键登录尚未配置，可先用昵称临时登录：</div>
         <label class="field"><span>昵称</span><input type="text" id="localNick" maxlength="20" placeholder="输入你的昵称"></label>
         <button class="btn btn-tonal btn-block" id="localLoginBtn" type="button">以该昵称登录</button>
       </div>
@@ -799,7 +812,7 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
     <div id="panelAdmin" class="hidden">
       <button class="back-btn" id="backFromAdmin" type="button">‹ 返回</button>
       <h3>管理员登录</h3>
-      <p>输入管理员账号和密码进入管理后台。</p>
+      <p class="modal-sub">使用管理员账号密码，或已绑定的第三方账号</p>
       <label class="field"><span>用户名</span><input type="text" id="adminUser" maxlength="30" placeholder="admin" autocomplete="username"></label>
       <label class="field"><span>密码</span><input type="password" id="adminPwd" maxlength="64" placeholder="管理员密码" autocomplete="current-password"></label>
       <div class="modal-msg" id="adminMsg"></div>
@@ -807,16 +820,17 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
         <button class="btn btn-tonal btn-sm" id="toRegisterBtn" type="button">邀请码注册</button>
         <button class="btn btn-primary btn-sm" id="adminLoginBtn" type="button">登录</button>
       </div>
-      <div style="margin-top:12px">
+      <div class="auth-divider" id="adminDivider"><span>或使用已绑定的第三方账号</span></div>
+      <div class="oauth-stack" id="adminOauthBox">
         <a class="btn btn-outline btn-block btn-sm" id="ghAdminBtn" href="/api/auth/github/start?intent=admin">GitHub 登录（需已绑定管理员）</a>
-        <a class="btn btn-outline btn-block btn-sm" id="msAdminBtn" href="/api/auth/microsoft/start?intent=admin" style="margin-top:8px">Microsoft 登录（需已绑定管理员）</a>
+        <a class="btn btn-outline btn-block btn-sm" id="msAdminBtn" href="/api/auth/microsoft/start?intent=admin">Microsoft 登录（需已绑定管理员）</a>
       </div>
     </div>
 
     <div id="panelRegister" class="hidden">
       <button class="back-btn" id="backFromRegister" type="button">‹ 返回管理员登录</button>
       <h3>邀请码注册管理员</h3>
-      <p>邀请码由管理员在后台生成，一次性使用、用完失效。</p>
+      <p class="modal-sub">邀请码由管理员在后台生成，一次性使用、用完失效。</p>
       <label class="field"><span>邀请码（5×5，25 位）</span><input type="text" id="regInvite" maxlength="40" placeholder="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false"></label>
       <label class="field"><span>用户名（3-20 位字母数字下划线）</span><input type="text" id="regUser" maxlength="20" placeholder="yourname" autocomplete="off"></label>
       <label class="field"><span>密码（6-64 位）</span><input type="password" id="regPwd" maxlength="64" placeholder="设置管理员密码" autocomplete="new-password"></label>
@@ -831,11 +845,18 @@ textarea{resize:vertical;min-height:96px;line-height:1.65}
         <span class="avatar" id="meAvatar">X</span>
         <div><b id="meName">—</b><small id="meRole">—</small></div>
       </div>
+      <div class="bind-list">
+        <div class="bind-row">
+          <div class="bind-main"><b>GitHub</b><small id="meGhStatus">未绑定</small></div>
+          <button class="btn btn-tonal btn-sm" id="meGhBtn" type="button">绑定</button>
+        </div>
+        <div class="bind-row">
+          <div class="bind-main"><b>Microsoft</b><small id="meMsStatus">未绑定</small></div>
+          <button class="btn btn-tonal btn-sm" id="meMsBtn" type="button">绑定</button>
+        </div>
+      </div>
       <div class="me-actions">
         <button class="btn btn-primary" id="meAdminBtn" type="button">进入管理后台</button>
-        <button class="btn btn-tonal hidden" id="meBindBtn" type="button">绑定 GitHub</button>
-        <button class="btn btn-tonal" id="meBindGhBtn" type="button">绑定 GitHub</button>
-        <button class="btn btn-tonal" id="meBindMsBtn" type="button">绑定 Microsoft</button>
         <button class="btn btn-danger" id="meLogoutBtn" type="button">退出登录</button>
         <button class="btn btn-outline" id="meCloseBtn" type="button">关闭</button>
       </div>
