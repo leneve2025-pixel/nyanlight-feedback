@@ -11,6 +11,18 @@
       "qqOpenid": "",
       "qqNickname": "",
       "qqAvatar": ""
+    },
+    {
+      "_id": "pS1qsbWrKQUG",
+      "username": "xiaohai",
+      "super": false,
+      "saltHash": "f5f09449cb14d2336bee03a9889972b4:79f5de700087a5220a9cd35a8d4bbc1d06601e139cb1c93515ef50023067b548",
+      "oauthId": "",
+      "oauthLogin": "",
+      "oauthNickname": "",
+      "oauthAvatar": "",
+      "createdAt": "2027-01-01T09:27:50.219Z",
+      "createdBy": "admin"
     }
   ],
   "invites": [
@@ -18,10 +30,10 @@
       "code": "VEJZM-I3L6O-GTHUK-2BIZT-5E64K",
       "createdBy": "admin",
       "createdAt": "2027-01-01T09:27:02.394Z",
-      "usedAt": null,
-      "usedBy": null,
+      "usedAt": "2027-01-01T09:27:50.219Z",
+      "usedBy": "xiaohai",
       "revoked": false
     }
   ],
-  "updatedAt": "2027-01-01T09:27:02.394Z"
+  "updatedAt": "2027-01-01T09:27:50.219Z"
 }
