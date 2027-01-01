@@ -146,11 +146,33 @@
       .catch(function(err){ toast('操作失败：' + err.message); throw err; });
   }
 
+  /* ---------------- theme ---------------- */
+  function currentTheme(){ return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'; }
+  function applyTheme(t){
+    var dark = t === 'dark';
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    try { localStorage.setItem('xpax_theme', dark ? 'dark' : 'light'); } catch (e) {}
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', dark ? '#0B0E14' : '#F4F6FB');
+  }
+  function toggleTheme(){
+    var next = currentTheme() === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    renderAccount();
+    toast(next === 'dark' ? '已切换为深色模式' : '已切换为浅色模式');
+  }
+
   /* ---------------- account / auth modal ---------------- */
   function renderAccount(){
     var box = $('accountArea'); if (!box) return;
     box.innerHTML = '';
     document.body.setAttribute('data-role', auth ? auth.role : 'guest');
+    var themeBtn = h('button','icon-btn theme-btn', currentTheme() === 'dark' ? '☀' : '☾');
+    themeBtn.type = 'button';
+    themeBtn.title = currentTheme() === 'dark' ? '切换为浅色模式' : '切换为深色模式';
+    themeBtn.setAttribute('aria-label', themeBtn.title);
+    themeBtn.addEventListener('click', toggleTheme);
+    box.appendChild(themeBtn);
     if (!auth) {
       var b = h('button','btn btn-primary btn-sm','登录');
       b.addEventListener('click', function(){ openAuth('choose'); });
