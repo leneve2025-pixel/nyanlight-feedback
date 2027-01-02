@@ -75,7 +75,15 @@
       "usedAt": null,
       "usedBy": null,
       "revoked": true
+    },
+    {
+      "code": "7LX4Y-6P8HV-OOB8T-IPYO8-LKGPJ",
+      "createdBy": "xiaohai",
+      "createdAt": "2027-01-02T05:06:12.609Z",
+      "usedAt": null,
+      "usedBy": null,
+      "revoked": false
     }
   ],
-  "updatedAt": "2027-01-01T14:34:38.747Z"
+  "updatedAt": "2027-01-02T05:06:12.609Z"
 }
